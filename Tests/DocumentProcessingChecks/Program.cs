@@ -22,10 +22,10 @@ async Task Fails<T>(Func<Task> action, string label) where T : Exception
     throw new Exception("FALLÓ: " + label);
 }
 const string validJson = """
-    {"employer":"Empresa XYZ","grossIncome":1450000,"netIncome":1180000,"receiptDate":"2026-09-30","employmentSeniorityMonths":36}
+    {"employeeFullName":"María García","employeeDni":"30.123.456","employeeCuil":null,"employer":"Empresa XYZ","grossIncome":1450000,"netIncome":1180000,"receiptDate":"2026-09-30","employmentSeniorityMonths":36}
     """;
 const string nullJson = """
-    {"employer":null,"grossIncome":null,"netIncome":null,"receiptDate":null,"employmentSeniorityMonths":null}
+    {"employeeFullName":null,"employeeDni":null,"employeeCuil":null,"employer":null,"grossIncome":null,"netIncome":null,"receiptDate":null,"employmentSeniorityMonths":null}
     """;
 string Envelope(string content, string finish = "stop", string? refusal = null) =>
     JsonSerializer.Serialize(new { choices = new[] { new { finish_reason = finish, message = new { content, refusal } } } });
@@ -73,29 +73,33 @@ try
         Check(root.GetProperty("messages")[1].GetProperty("content").GetString() == "texto del recibo", "Solo texto documental como entrada");
         var schema = root.GetProperty("response_format").GetProperty("json_schema");
         Check(schema.GetProperty("strict").GetBoolean(), "Esquema estricto");
-        Check(schema.GetProperty("schema").GetProperty("required").GetArrayLength() == 5, "Cinco campos obligatorios");
+        Check(schema.GetProperty("schema").GetProperty("required").GetArrayLength() == 8, "Ocho campos obligatorios");
         Check(!schema.GetProperty("schema").GetProperty("additionalProperties").GetBoolean(), "Sin campos adicionales");
         return new HttpResponseMessage(status) { Content = new StringContent(responseBody, Encoding.UTF8, "application/json") };
     }));
     var extraction = new DocumentExtractionService(http, config);
     var financial = await extraction.ExtractAsync("texto del recibo");
-    Check(financial.Employer == "Empresa XYZ" && financial.GrossIncome == 1450000m &&
+    Check(financial.EmployeeFullName == "María García" && financial.EmployeeDni == "30.123.456" &&
+        financial.EmployeeCuil == null && financial.Employer == "Empresa XYZ" && financial.GrossIncome == 1450000m &&
         financial.NetIncome == 1180000m && financial.ReceiptDate == new DateOnly(2026, 9, 30) &&
         financial.EmploymentSeniorityMonths == 36, "Deserialización completa");
 
     responseBody = Envelope(nullJson);
     var unknown = await extraction.ExtractAsync("texto del recibo");
-    Check(unknown.Employer == null && unknown.GrossIncome == null && unknown.NetIncome == null &&
+    Check(unknown.EmployeeFullName == null && unknown.EmployeeDni == null && unknown.EmployeeCuil == null &&
+        unknown.Employer == null && unknown.GrossIncome == null && unknown.NetIncome == null &&
         unknown.ReceiptDate == null && unknown.EmploymentSeniorityMonths == null, "Null no se reemplaza por cero");
     foreach (var badJson in new[]
     {
-        "not JSON", "null", "[]", "{}", validJson.Replace("1450000", "-1"),
+        "not JSON", "null", "[]", "{}",
         validJson.Replace("1450000", "\"1450000\""),
         validJson.Replace("2026-09-30", "2026-09"),
         validJson.Replace("2026-09-30", "2026-02-30"),
-        validJson.Replace("\"employmentSeniorityMonths\":36", "\"employmentSeniorityMonths\":-1"),
         validJson.Replace("\"employmentSeniorityMonths\":36", "\"employmentSeniorityMonths\":1.5"),
         validJson.Replace("Empresa XYZ", " "),
+        validJson.Replace("\"employeeDni\":\"30.123.456\"", "\"employeeDni\":30123456"),
+        validJson.Replace("\"employeeCuil\":null,", ""),
+        validJson.Replace("María García", " "),
         validJson.Replace("\"employer\":", "\"extra\":1,\"employer\":"),
         validJson.Replace("\"employer\":", "\"employer\":null,\"employer\":")
     })
@@ -103,6 +107,11 @@ try
         responseBody = Envelope(badJson);
         await Fails<DocumentExtractionException>(() => extraction.ExtractAsync("texto del recibo"), "Rechaza JSON/valores inválidos");
     }
+    responseBody = Envelope(validJson.Replace("1450000", "-1").Replace("1180000", "-2")
+        .Replace("\"employmentSeniorityMonths\":36", "\"employmentSeniorityMonths\":-1"));
+    var inconsistent = await extraction.ExtractAsync("texto del recibo");
+    Check(inconsistent.GrossIncome == -1 && inconsistent.NetIncome == -2 && inconsistent.EmploymentSeniorityMonths == -1,
+        "Valores numéricos incoherentes se conservan para clasificarlos con reglas, sin corregirlos");
     foreach (var malformed in new[] { "not JSON", "{}", "{\"choices\":[]}", Envelope(validJson, "length"), Envelope(validJson, "stop", "refusal"), Envelope("") })
     {
         responseBody = malformed;
@@ -133,7 +142,8 @@ try
     await Fails<OperationCanceledException>(() => slowService.ExtractAsync("texto del recibo", cancelled.Token), "Cancelación externa");
 
     var fakeExtraction = new FakeExtraction(financial);
-    var vm = new MainViewModel(reader, fakeExtraction, new TestRiskService(), new RiskLevelService());
+    var vm = new MainViewModel(reader, fakeExtraction, new TestRiskService(), new RiskLevelService(),
+        new DocumentValidationService(timeProvider: new FixedClock()));
     var document = new Document { CreditApplicationId = vm.CurrentApplication.Id, FilePath = pdfPath, FileName = "receipt.pdf" };
     vm.Documents.Add(document);
     Check(document.ProcessingStatus == DocumentProcessingStatus.Pending && !document.HasFinancialData, "Estado inicial");
@@ -143,16 +153,20 @@ try
     vm.AmountInput = "1500000";
     vm.TermInput = "12";
     vm.AgeInput = "35"; vm.CommitmentsInput = "420000"; vm.Late30Input = "1"; vm.Late60Input = "0";
-    Check(vm.EvaluateCommand.CanExecute(null), "Evaluación disponible antes de extracción");
+    Check(!vm.EvaluateCommand.CanExecute(null), "Extracción esencial pendiente bloquea evaluación");
     await vm.EvaluateRiskAsync();
-    var evaluation = vm.AssessmentResult;
+    Check(!vm.HasAssessment, "La lógica también bloquea evaluación antes de extraer");
     await vm.ProcessDocumentAsync(document);
     Check(document.ProcessingStatus == DocumentProcessingStatus.Processed && document.HasFinancialData, "Extracción por documento");
     Check(document.ReviewStatus == "Pendiente de revisión", "Estado revisión inicial");
     Check(vm.CurrentCustomer.IngresoBrutoMensualDeclarado == 850000.50m && vm.IncomeInput == "850000,50", "No sobrescribe datos declarados");
-    Check(ReferenceEquals(evaluation, vm.AssessmentResult) && vm.AssessmentResult!.ProbabilidadMorosidadGrave == 0.2, "Evaluación conservada");
+    Check(!vm.HasAssessment && !vm.EvaluateCommand.CanExecute(null), "Diferencia de ingreso bloquea sin sobrescribir");
+    vm.IncomeInput = "1450000";
+    await vm.EvaluateRiskAsync();
+    Check(vm.AssessmentResult?.ProbabilidadMorosidadGrave == 0.2, "Corrección habilita ML con datos declarados");
     fakeExtraction.Fail = true;
     await vm.ProcessDocumentAsync(document);
+    Check(!vm.HasAssessment && !vm.EvaluateCommand.CanExecute(null), "Reprocesamiento invalida evaluación anterior");
     Check(document.ProcessingStatus == DocumentProcessingStatus.Error && document.FinancialData == null &&
         document.ReviewStatus == "Sin resultado documental", "Reintento fallido limpia extracción anterior");
     fakeExtraction.Fail = false;
@@ -231,6 +245,12 @@ sealed class TestRiskService : ICreditRiskService
             DefaultProbability = 0.2, ModelVersion = "document-check-only",
             PredictionHorizonMonths = 24, TargetEvent = CreditRiskResponse.ExpectedTargetEvent
         });
+}
+
+sealed class FixedClock : TimeProvider
+{
+    public override DateTimeOffset GetUtcNow() => new(2026, 10, 1, 12, 0, 0, TimeSpan.Zero);
+    public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
 }
 
 

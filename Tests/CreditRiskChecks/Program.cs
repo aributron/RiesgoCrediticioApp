@@ -48,7 +48,14 @@ MainViewModel MakeVm(ICreditRiskService service)
     };
     vm.CurrentCustomer.Nombre = "Persona de prueba";
     vm.CurrentCustomer.Dni = "30123456";
-    vm.Documents.Add(new Document { CreditApplicationId = vm.CurrentApplication.Id, FileName = "receipt.pdf", FilePath = receiptPath });
+    var document = new Document { CreditApplicationId = vm.CurrentApplication.Id, FileName = "receipt.pdf", FilePath = receiptPath };
+    document.CompleteProcessing(new FinancialData
+    {
+        EmployeeFullName = "Persona de prueba", EmployeeDni = "30123456", EmployeeCuil = null,
+        Employer = "Empresa de prueba", GrossIncome = 1200000, NetIncome = 1000000,
+        ReceiptDate = DateOnly.FromDateTime(DateTime.Today), EmploymentSeniorityMonths = 36
+    });
+    vm.Documents.Add(document);
     return vm;
 }
 try
@@ -198,6 +205,7 @@ try
     var saved = vm.AssessmentResult;
     vm.IncomeInput = "1300000";
     Check(!vm.HasAssessment && vm.CurrentApplication.EvaluationStatus == CreditEvaluationStatus.Pending, "Edición invalida resultado");
+    vm.IncomeInput = "1200000"; // Restablece consistencia antes de probar los límites de atrasos.
     foreach (var invalid in new[] { "", "-1", "25", "1,5", "abc", "2147483648" })
     {
         vm.Late30Input = invalid;
@@ -220,6 +228,7 @@ try
         ("atrasos60", view => view.Late60Input = "1"), ("monto", view => view.AmountInput = "2000000"),
         ("plazo", view => view.TermInput = "24"), ("nombre", view => view.CurrentCustomer.Nombre = "Otro solicitante"),
         ("DNI", view => view.CurrentCustomer.Dni = "32123456"), ("documentos", view => view.Documents.Clear()),
+        ("reprocesamiento", view => view.Documents[0].BeginProcessing()),
         ("monto programático", view => view.CurrentApplication.MontoSolicitado = 2500000)
     })
     {

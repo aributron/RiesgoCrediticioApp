@@ -48,6 +48,8 @@ Edad: entero entre 18 y 120. Ambos conteos de atrasos: enteros entre 0 y 24 para
 
 Los ingresos y otros datos extraídos del recibo permanecen separados y no alimentan automáticamente la predicción. Monto solicitado, plazo y antigüedad no son predictores del baseline.
 
+Antes de consultar ML, se exigen las comprobaciones documentales esenciales completas y ausencia de inconsistencias críticas. Ver `Tests/DocumentValidationChecks/README.md` para reglas, configuración y casos manuales. La lógica vuelve a validar antes de enviar y antes de publicar la respuesta.
+
 ## Contrato enviado
 
 ```json
@@ -72,7 +74,7 @@ Respuesta real verificada desde C# mediante la API local:
 }
 ```
 
-La solicitud de prueba declara edad 35, ingreso bruto 1.200.000, compromisos 420.000, atrasos 1/0, monto 1.500.000 y plazo 12 meses, y adjunta un PDF sintético.
+La solicitud de prueba declara edad 35, ingreso bruto 1.200.000, compromisos 420.000, atrasos 1/0, monto 1.500.000 y plazo 12 meses. Adjunta un PDF sintético y proporciona un resultado documental controlado, coherente y vigente. La extracción real mediante PdfPig se prueba por separado.
 
 Resultado presentado:
 - Probabilidad estimada de morosidad grave a 24 meses: aproximadamente 11,65 %.
@@ -89,7 +91,7 @@ Se distinguen conexión fallida, timeout, cancelación, HTTP 422, HTTP 500/503, 
 
 Ante un fallo, el resultado anterior se limpia y se presenta **Evaluación no disponible** con un mensaje apropiado. El servicio de evaluación simulada fue eliminado.
 
-Cada evaluación captura un DTO independiente, identificador de solicitud y revisión de datos. Editar datos invalida el resultado y solicita cancelación. Se descartan tanto respuestas exitosas como errores de una revisión anterior, aunque el servicio ignore la cancelación.
+Cada evaluación captura un DTO independiente, identificador de solicitud y revisión de datos. Editar datos, modificar la colección o reprocesar un documento invalida el resultado y solicita cancelación. Se descartan tanto respuestas exitosas como errores de una revisión anterior, aunque el servicio ignore la cancelación.
 
 ## Pruebas
 
@@ -98,6 +100,7 @@ Desde la raíz del repositorio:
 ```powershell
 dotnet run --project Tests/CreditRiskChecks/CreditRiskChecks.csproj
 dotnet run --project Tests/DocumentProcessingChecks/DocumentProcessingChecks.csproj
+dotnet run --project Tests/DocumentValidationChecks/DocumentValidationChecks.csproj
 ```
 
 Con FastAPI iniciado, verificar además el recorrido real:
@@ -108,7 +111,7 @@ dotnet run --project Tests/CreditRiskChecks/CreditRiskChecks.csproj -- --integra
 
 La suite de riesgo verifica ratio, límites, desconocidos, DTO sin identidad, errores HTTP, timeout, configuración, contrato de respuesta, estados, cancelación y descarte de respuestas/errores anteriores. El modo integración verifica la probabilidad y metadata contra el baseline real aprobado.
 
-Resultados de esta implementación: 232 comprobaciones de riesgo aisladas; 235 con integración real; 179 documentales; 33 pruebas Python. No se hicieron llamadas reales a OpenAI ni se reentrenó el modelo.
+Los resultados y comandos de la etapa de consistencia documental se detallan en `Tests/DocumentValidationChecks/README.md`. No se hacen llamadas reales a OpenAI durante las suites automatizadas ni se reentrena el artefacto baseline.
 
 Las limitaciones de calibración y representatividad del baseline siguen documentadas en `ml_service/reports/RESULTS.md`. La interfaz se verificó mediante compilación XAML y estados del ViewModel; no se realizó revisión visual interactiva.
 

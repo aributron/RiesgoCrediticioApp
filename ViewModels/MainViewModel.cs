@@ -20,6 +20,8 @@ public class MainViewModel : INotifyPropertyChanged
     private readonly RiskLevelService _riskLevels;
     private readonly IPdfTextExtractionService _pdfTextService;
     private readonly IDocumentExtractionService _documentExtractionService;
+    private readonly DocumentValidationService _documentValidationService;
+    private readonly HashSet<Document> _observedDocuments = new();
     private CreditApplication _currentApplication = new();
     private string _selectedSection = "Evaluación";
     private string _selectedTheme = "Claro";
@@ -36,13 +38,16 @@ public class MainViewModel : INotifyPropertyChanged
     private CancellationTokenSource? _evaluationCts;
 
     public MainViewModel(IPdfTextExtractionService pdfTextService, IDocumentExtractionService documentExtractionService,
-        ICreditRiskService riskService, RiskLevelService riskLevels)
+        ICreditRiskService riskService, RiskLevelService riskLevels, DocumentValidationService? documentValidationService = null)
     {
         _riskService = riskService;
         _riskLevels = riskLevels;
         _pdfTextService = pdfTextService;
         _documentExtractionService = documentExtractionService;
-        EvaluateCommand = new RelayCommand(async _ => await EvaluateRiskAsync(), _ => !IsBusy && GetValidationErrors().Count == 0);
+        _documentValidationService = documentValidationService ?? new DocumentValidationService();
+        EvaluateCommand = new RelayCommand(async _ => await EvaluateRiskAsync(),
+            _ => !IsBusy && GetValidationErrors().Count == 0 && DocumentValidation.CanEvaluate);
+        ValidateDocumentsCommand = new RelayCommand(_ => ValidateDocumentation(), _ => !IsBusy);
         AddDocumentCommand = new RelayCommand(async _ => await PickAndAddDocumentsAsync(), _ => !IsBusy);
         RemoveDocumentCommand = new RelayCommand(
             item => { if (!IsBusy && item is Document document) Documents.Remove(document); }, _ => !IsBusy);
@@ -61,6 +66,7 @@ public class MainViewModel : INotifyPropertyChanged
     public ObservableCollection<Document> Documents => CurrentApplication.Documents;
     public RiskAssessment? AssessmentResult => CurrentApplication.Resultado;
     public bool HasAssessment => AssessmentResult != null;
+    public DocumentValidationResult DocumentValidation => CurrentApplication.DocumentValidation;
     public int ApplicationCount => Applications.Count;
     public int EvaluatedCount => Applications.Count(a => a.Resultado != null);
     public List<string> ThemeOptions { get; } = new() { "Claro", "Oscuro" };
@@ -69,6 +75,7 @@ public class MainViewModel : INotifyPropertyChanged
     public RelayCommand RemoveDocumentCommand { get; }
     public RelayCommand NewApplicationCommand { get; }
     public RelayCommand ProcessDocumentCommand { get; }
+    public RelayCommand ValidateDocumentsCommand { get; }
 
     // Texto para preservar campos vacíos/incorrectos sin interpretarlos como cero.
     public string IncomeInput
@@ -195,9 +202,8 @@ public class MainViewModel : INotifyPropertyChanged
     {
         var errors = new List<string>();
         if (string.IsNullOrWhiteSpace(CurrentCustomer.Nombre)) errors.Add("nombre");
-        var dni = CurrentCustomer.Dni.Trim();
-        if (dni.Length < 7 || dni.Length > 8 || !dni.All(c => c >= '0' && c <= '9'))
-            errors.Add("DNI de 7 u 8 dígitos, sin puntos");
+        if (!IdentityNormalization.TryDni(CurrentCustomer.Dni, out _))
+            errors.Add("DNI válido de 7 u 8 dígitos (se admiten puntos, espacios o guiones)");
         CreditRiskInputBuilder.TryBuild(CurrentCustomer, out _, out var riskErrors);
         errors.AddRange(riskErrors);
         if (!TryAmount(AmountInput, out _)) errors.Add("monto solicitado positivo");
@@ -221,10 +227,29 @@ public class MainViewModel : INotifyPropertyChanged
         if (e.PropertyName is nameof(CreditApplication.MontoSolicitado) or nameof(CreditApplication.PlazoMeses)) InputsChanged();
     }
     private void OnCustomerChanged(object? sender, PropertyChangedEventArgs e) => InputsChanged();
-    private void OnDocumentsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) =>
+    private void OnDocumentsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+    {
+        foreach (var document in _observedDocuments.Where(d => !Documents.Contains(d)).ToArray())
+        {
+            document.PropertyChanged -= OnDocumentChanged;
+            _observedDocuments.Remove(document);
+        }
+        foreach (var document in Documents)
+            if (_observedDocuments.Add(document)) document.PropertyChanged += OnDocumentChanged;
         InputsChanged();
+    }
+    private void OnDocumentChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        // Los tres cambios de procesamiento notifican FinancialData incluso al limpiar su valor.
+        if (e.PropertyName == nameof(Document.FinancialData)) InputsChanged();
+    }
 
     private void InputsChanged()
+    {
+        InvalidateEvaluation();
+        RefreshValidation();
+    }
+    private void InvalidateEvaluation()
     {
         _inputRevision++;
         var wasEvaluating = _evaluationCts != null;
@@ -233,7 +258,6 @@ public class MainViewModel : INotifyPropertyChanged
         CurrentApplication.EvaluationStatus = CreditEvaluationStatus.Pending;
         CurrentApplication.EvaluationMessage = wasEvaluating ? "Los datos cambiaron. Volvé a evaluar la solicitud actualizada." : string.Empty;
         NotifyEvaluationChanged();
-        RefreshValidation();
     }
     private void NotifyEvaluationChanged()
     {
@@ -248,20 +272,33 @@ public class MainViewModel : INotifyPropertyChanged
         RemoveDocumentCommand.RaiseCanExecuteChanged();
         NewApplicationCommand.RaiseCanExecuteChanged();
         ProcessDocumentCommand.RaiseCanExecuteChanged();
+        ValidateDocumentsCommand.RaiseCanExecuteChanged();
     }
     private void RefreshValidation()
     {
+        var validation = _documentValidationService.Validate(CurrentApplication);
+        if (DocumentValidation.ContextKey.Length > 0 &&
+            (DocumentValidation.ContextKey != validation.ContextKey ||
+             (DocumentValidation.CanEvaluate && !validation.CanEvaluate)))
+            InvalidateEvaluation();
+        CurrentApplication.DocumentValidation = validation;
+        foreach (var document in Documents)
+            document.SetValidationFindings(validation.Findings.Where(f => f.DocumentId == document.Id));
+        OnPropertyChanged(nameof(DocumentValidation));
         var errors = GetValidationErrors();
         StatusMessage = errors.Count == 0
-            ? "Solicitud lista para evaluar con el modelo ML. La extracción documental se procesa por separado."
+            ? validation.Summary
             : "Completar: " + string.Join("; ", errors) + ".";
         RefreshCommands();
     }
 
+    public void ValidateDocumentation() => RefreshValidation();
+
     public async Task EvaluateRiskAsync()
     {
         if (IsBusy) return;
-        if (GetValidationErrors().Count != 0)
+        RefreshValidation();
+        if (GetValidationErrors().Count != 0 || !DocumentValidation.CanEvaluate)
         {
             InputsChanged();
             return;
@@ -289,6 +326,9 @@ public class MainViewModel : INotifyPropertyChanged
         {
             var response = await _riskService.PredictAsync(input!, cancellation.Token);
             if (!IsCurrent() || cancellation.IsCancellationRequested) return;
+            // Fecha, configuración y disponibilidad local se vuelven a comprobar antes de publicar.
+            RefreshValidation();
+            if (!IsCurrent() || !DocumentValidation.CanEvaluate) return;
             response.ValidateContract();
             application.Resultado = new RiskAssessment
             {
@@ -319,6 +359,8 @@ public class MainViewModel : INotifyPropertyChanged
         CurrentCustomer.PropertyChanged -= OnCustomerChanged;
         Documents.CollectionChanged -= OnDocumentsChanged;
         CurrentApplication.PropertyChanged -= OnApplicationChanged;
+        foreach (var document in _observedDocuments) document.PropertyChanged -= OnDocumentChanged;
+        _observedDocuments.Clear();
         _currentApplication = new CreditApplication();
         _incomeInput = _amountInput = _termInput = string.Empty;
         _ageInput = _commitmentsInput = _late30Input = _late60Input = string.Empty;
@@ -327,7 +369,7 @@ public class MainViewModel : INotifyPropertyChanged
         Applications.Add(CurrentApplication);
         foreach (var name in new[] { nameof(CurrentApplication), nameof(CurrentCustomer), nameof(Documents),
             nameof(IncomeInput), nameof(AmountInput), nameof(TermInput), nameof(ApplicationCount),
-            nameof(AssessmentResult), nameof(HasAssessment), nameof(AgeInput), nameof(CommitmentsInput), nameof(Late30Input), nameof(Late60Input) })
+            nameof(AssessmentResult), nameof(HasAssessment), nameof(DocumentValidation), nameof(AgeInput), nameof(CommitmentsInput), nameof(Late30Input), nameof(Late60Input) })
             OnPropertyChanged(name);
         RefreshValidation();
         SelectedSection = "Evaluación";

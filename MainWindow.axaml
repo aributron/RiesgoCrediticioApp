@@ -97,7 +97,7 @@
                                     <TextBlock Text="1. Datos declarados por el solicitante" TextWrapping="Wrap" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,15" Foreground="{DynamicResource PageForeground}" />
                                     <Label Content="Nombre y apellido" />
                                     <TextBox Text="{Binding CurrentCustomer.Nombre, Mode=TwoWay}" Watermark="Ej.: María García" />
-                                    <Label Content="DNI (sin puntos)" />
+                                    <Label Content="DNI" />
                                     <TextBox Text="{Binding CurrentCustomer.Dni, Mode=TwoWay}" Watermark="Ej.: 30123456" />
                                     <Label Content="Edad (años)" />
                                     <TextBox Text="{Binding AgeInput, Mode=TwoWay}" Watermark="Ej.: 35" />
@@ -123,7 +123,7 @@
                                 </StackPanel>
                                 <StackPanel Spacing="15" Grid.Column="1">
                                     <TextBlock Text="2. Documentación" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource PageForeground}" />
-                                    <TextBlock Text="Adjuntá recibos de sueldo PDF con texto embebido. Al procesar cada recibo, su texto se envía a OpenAI para extraer los campos financieros. Los datos declarados se mantienen separados." TextWrapping="Wrap" Foreground="{DynamicResource SecondaryForeground}" />
+                                    <TextBlock Text="Adjuntá recibos mensuales ordinarios en ARS, en PDF con texto embebido. Al procesarlos, su texto se envía a OpenAI para extraer identidad y datos financieros. Los datos declarados se mantienen separados." TextWrapping="Wrap" Foreground="{DynamicResource SecondaryForeground}" />
                                     <Button Content="Adjuntar recibos de sueldo (PDF)" Command="{Binding AddDocumentCommand}" HorizontalAlignment="Stretch" />
                                     <ItemsControl ItemsSource="{Binding Documents}">
                                         <ItemsControl.ItemTemplate>
@@ -148,6 +148,12 @@
                                                             <StackPanel Spacing="6">
                                                                 <TextBlock Text="Datos extraídos del recibo (solo lectura)" TextWrapping="Wrap" FontWeight="Bold" Foreground="{DynamicResource PageForeground}" />
                                                                 <TextBlock Text="{Binding ReviewStatus, StringFormat='Revisión: {0}'}" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryForeground}" />
+                                                                <TextBlock Text="Nombre y apellido del trabajador" FontSize="12" Foreground="{DynamicResource SubtleForeground}" />
+                                                                <TextBlock Text="{Binding FinancialData.EmployeeFullName, TargetNullValue='No obtenido'}" TextWrapping="Wrap" Foreground="{DynamicResource PageForeground}" />
+                                                                <TextBlock Text="DNI del trabajador" FontSize="12" Foreground="{DynamicResource SubtleForeground}" />
+                                                                <TextBlock Text="{Binding FinancialData.EmployeeDni, TargetNullValue='No obtenido'}" TextWrapping="Wrap" Foreground="{DynamicResource PageForeground}" />
+                                                                <TextBlock Text="CUIL del trabajador" FontSize="12" Foreground="{DynamicResource SubtleForeground}" />
+                                                                <TextBlock Text="{Binding FinancialData.EmployeeCuil, TargetNullValue='No obtenido'}" TextWrapping="Wrap" Foreground="{DynamicResource PageForeground}" />
                                                                 <TextBlock Text="Empleador" FontSize="12" Foreground="{DynamicResource SubtleForeground}" />
                                                                 <TextBlock Text="{Binding FinancialData.Employer, TargetNullValue='No obtenido'}" TextWrapping="Wrap" Foreground="{DynamicResource PageForeground}" />
                                                                 <TextBlock Text="Ingreso bruto (ARS)" FontSize="12" Foreground="{DynamicResource SubtleForeground}" />
@@ -166,7 +172,29 @@
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
                                     <Separator />
-                                    <TextBlock Text="3. Evaluación crediticia" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource PageForeground}" />
+                                    <TextBlock Text="3. Validación de documentación" TextWrapping="Wrap" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource PageForeground}" />
+                                    <TextBlock Text="Estas comprobaciones evalúan consistencia de datos; no verifican la autenticidad del recibo. La revisión del analista sigue pendiente." TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource SecondaryForeground}" />
+                                    <TextBlock Text="{Binding DocumentValidation.Summary}" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="{DynamicResource PageForeground}" />
+                                    <TextBlock Text="{Binding DocumentValidation.ReferenceDocumentName}" TextWrapping="Wrap" Foreground="{DynamicResource SecondaryForeground}" />
+                                    <Button Content="Validar documentación" Command="{Binding ValidateDocumentsCommand}" HorizontalAlignment="Stretch" />
+                                    <ItemsControl ItemsSource="{Binding DocumentValidation.Findings}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border BorderBrush="{Binding AccentColor}" BorderThickness="3,0,0,0" Background="{DynamicResource BorderPanelBackground}" Padding="10" Margin="0,0,0,8" CornerRadius="4">
+                                                    <StackPanel Spacing="4">
+                                                        <TextBlock Text="{Binding SeverityText}" FontWeight="Bold" Foreground="{DynamicResource PageForeground}" />
+                                                        <TextBlock Text="{Binding DocumentName}" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource SecondaryForeground}" />
+                                                        <TextBlock Text="{Binding Field}" FontWeight="SemiBold" Foreground="{DynamicResource PageForeground}" />
+                                                        <TextBlock Text="{Binding ValuesText}" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource SecondaryForeground}" />
+                                                        <TextBlock Text="{Binding Message}" TextWrapping="Wrap" Foreground="{DynamicResource PageForeground}" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock Text="Tolerancias y vigencia configurables para el alcance académico; no constituyen políticas crediticias de una entidad financiera." FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource SubtleForeground}" />
+                                    <Separator />
+                                    <TextBlock Text="4. Evaluación crediticia" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource PageForeground}" />
                                     <Border Background="{DynamicResource BorderPanelBackground}" Padding="15" CornerRadius="8">
                                         <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" Foreground="{DynamicResource PageForeground}" />
                                     </Border>

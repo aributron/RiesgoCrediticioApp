@@ -10,6 +10,13 @@ public class Document : INotifyPropertyChanged
     public string FileName { get; init; } = string.Empty;
     public string FilePath { get; init; } = string.Empty;
     public FinancialData? FinancialData { get; private set; }
+    public IReadOnlyList<DocumentValidationFinding> ValidationFindings { get; private set; } = Array.Empty<DocumentValidationFinding>();
+
+    public void SetValidationFindings(IEnumerable<DocumentValidationFinding> findings)
+    {
+        ValidationFindings = Array.AsReadOnly(findings.ToArray());
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ValidationFindings)));
+    }
     public DocumentProcessingStatus ProcessingStatus { get; private set; } = DocumentProcessingStatus.Pending;
     public string ProcessingMessage { get; private set; } = string.Empty;
     public bool HasFinancialData => FinancialData != null;

@@ -1,9 +1,11 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Threading;
 using System;
 using System.Net.Http;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Primitives;
 using RiesgoFiscalApp.Services;
 using RiesgoFiscalApp.ViewModels;
 
@@ -29,9 +31,19 @@ public partial class App : Application
             var viewModel = new MainViewModel(new PdfTextExtractionService(),
                 new DocumentExtractionService(_httpClient, configuration),
                 new PythonCreditRiskService(_creditRiskHttpClient, configuration),
-                new RiskLevelService(configuration));
+                new RiskLevelService(configuration), new DocumentValidationService(configuration));
             desktop.MainWindow = new MainWindow { DataContext = viewModel };
-            desktop.Exit += (_, _) => { _httpClient.Dispose(); _creditRiskHttpClient.Dispose(); };
+            var reload = ChangeToken.OnChange(configuration.GetReloadToken,
+                () => Dispatcher.UIThread.Post(viewModel.ValidateDocumentation));
+            // Actualiza vigencia al cambiar el día y detecta PDFs locales eliminados durante la sesión.
+            var validationTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+            validationTimer.Tick += (_, _) => viewModel.ValidateDocumentation();
+            validationTimer.Start();
+            desktop.Exit += (_, _) =>
+            {
+                validationTimer.Stop(); reload.Dispose(); (configuration as IDisposable)?.Dispose();
+                _httpClient.Dispose(); _creditRiskHttpClient.Dispose();
+            };
         }
 
         base.OnFrameworkInitializationCompleted();

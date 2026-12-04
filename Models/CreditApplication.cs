@@ -11,6 +11,12 @@ public class CreditApplication : INotifyPropertyChanged
     private string _evaluationMessage = string.Empty;
     private decimal _montoSolicitado;
     private int _plazoMeses;
+    private DocumentValidationResult _documentValidation = new();
+    public DocumentValidationResult DocumentValidation
+    {
+        get => _documentValidation;
+        set { _documentValidation = value; Notify(); }
+    }
     public Guid Id { get; } = Guid.NewGuid();
     public DateTimeOffset FechaCreacion { get; } = DateTimeOffset.Now;
     public Customer Solicitante { get; } = new();

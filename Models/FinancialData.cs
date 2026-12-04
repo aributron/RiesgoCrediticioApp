@@ -4,6 +4,12 @@ namespace RiesgoFiscalApp.Models;
 
 public sealed class FinancialData
 {
+    [JsonPropertyName("employeeFullName")]
+    public required string? EmployeeFullName { get; init; }
+    [JsonPropertyName("employeeDni")]
+    public required string? EmployeeDni { get; init; }
+    [JsonPropertyName("employeeCuil")]
+    public required string? EmployeeCuil { get; init; }
     [JsonPropertyName("employer")]
     public required string? Employer { get; init; }
     [JsonPropertyName("grossIncome")]
