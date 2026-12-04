@@ -111,3 +111,5 @@ Los nombres parciales y los empates de referencia deben resolverse corrigiendo l
 Se detecta desaparición del PDF local, pero no se certifica su integridad ni se vigilan cambios de contenido externos. Si se reemplaza un archivo en disco, debe reprocesarse desde la aplicación.
 
 La predicción sigue usando exclusivamente los cuatro predictores declarados; las tolerancias y umbrales de riesgo son independientes. No se modifican el artefacto, entrenamiento, API, variables ni clasificación de riesgo del baseline.
+
+La interpretación IA posterior es manual y depende de la evaluación ML vigente. Invalidar esa evaluación invalida también su interpretación; las reglas de este incremento documental permanecen sin cambios. Ver `Tests/RiskInterpretationChecks/README.md` para el flujo y las pruebas nuevas.

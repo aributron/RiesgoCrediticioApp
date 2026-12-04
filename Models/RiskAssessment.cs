@@ -2,6 +2,9 @@
 
 public sealed class RiskAssessment
 {
+    public Guid Id { get; } = Guid.NewGuid();
+    // CreditRiskRequest es sellado y sus cuatro propiedades son init-only.
+    public required CreditRiskRequest ModelInput { get; init; }
     // Fracción entre 0 y 1; la interfaz la presenta como porcentaje.
     public required double ProbabilidadMorosidadGrave { get; init; }
     public required string NivelRiesgo { get; init; }

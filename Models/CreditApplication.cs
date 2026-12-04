@@ -12,6 +12,31 @@ public class CreditApplication : INotifyPropertyChanged
     private decimal _montoSolicitado;
     private int _plazoMeses;
     private DocumentValidationResult _documentValidation = new();
+    private RiskInterpretation? _interpretation;
+    private RiskInterpretationStatus _interpretationStatus;
+    private string _interpretationMessage = string.Empty;
+    public RiskInterpretation? Interpretation
+    {
+        get => _interpretation;
+        set { _interpretation = value; Notify(); }
+    }
+    public RiskInterpretationStatus InterpretationStatus
+    {
+        get => _interpretationStatus;
+        set { _interpretationStatus = value; Notify(); Notify(nameof(InterpretationStatusText)); }
+    }
+    public string InterpretationMessage
+    {
+        get => _interpretationMessage;
+        set { _interpretationMessage = value; Notify(); }
+    }
+    public string InterpretationStatusText => InterpretationStatus switch
+    {
+        RiskInterpretationStatus.Generating => "Generando interpretación…",
+        RiskInterpretationStatus.Available => "Interpretación disponible para revisión",
+        RiskInterpretationStatus.Unavailable => "Interpretación no disponible",
+        _ => "Sin interpretación vigente"
+    };
     public DocumentValidationResult DocumentValidation
     {
         get => _documentValidation;

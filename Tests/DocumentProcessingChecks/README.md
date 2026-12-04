@@ -18,11 +18,13 @@ La antigüedad se solicita al modelo según las reglas del prompt; estas pruebas
 
 Copiar `appsettings.Example.json` a `appsettings.json`, completar `AiConfig:OpenAIApiKey` y mantener un modelo con soporte de JSON Schema estricto. Alternativamente, definir `OPENAI_API_KEY` en el entorno del proceso (tiene prioridad sobre el archivo).
 
-El timeout se configura con `AiConfig:DocumentExtractionTimeoutSeconds` (1–300 segundos; predeterminado 60). La aplicación inicia sin clave; solo la extracción requiere configuración.
+El timeout de extracción se configura con `AiConfig:DocumentExtractionTimeoutSeconds` (1–300 segundos; predeterminado 60). La aplicación inicia sin clave; la extracción y la interpretación mediante OpenAI requieren credenciales. La interpretación tiene modelo/timeout propios y no modifica este servicio de extracción.
 
 Ejecutar `dotnet run --project RiesgoFiscalApp.csproj`, adjuntar un recibo PDF con texto y pulsar **Procesar recibo**. Verificar los ocho campos contra el documento original. Los valores nulos deben verse como **No obtenido**, el resultado como **Pendiente de revisión**, y el ingreso declarado debe permanecer intacto. La sección **Validación de documentación** muestra los hallazgos antes de habilitar ML.
 
 Repetir con un PDF sin texto y con un PDF inválido. No deben producir una llamada al modelo de extracción. Los datos extraídos son de solo lectura; las comprobaciones esenciales pendientes impiden consultar ML.
 
 Estas pruebas no consumen la API Python ni implementan OCR, revisión aprobada, persistencia ni interpretación crediticia. Las reglas se verifican en Tests/DocumentValidationChecks y la integración ML en Tests/CreditRiskChecks.
+
+La nueva interpretación se verifica por separado en `Tests/RiskInterpretationChecks`; estas comprobaciones documentales continúan sin generar contenido mediante IA ni consumir créditos reales.
 

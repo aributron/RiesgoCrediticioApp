@@ -31,10 +31,11 @@ public partial class App : Application
             var viewModel = new MainViewModel(new PdfTextExtractionService(),
                 new DocumentExtractionService(_httpClient, configuration),
                 new PythonCreditRiskService(_creditRiskHttpClient, configuration),
-                new RiskLevelService(configuration), new DocumentValidationService(configuration));
+                new RiskLevelService(configuration), new DocumentValidationService(configuration),
+                new RiskInterpretationService(_httpClient, configuration));
             desktop.MainWindow = new MainWindow { DataContext = viewModel };
             var reload = ChangeToken.OnChange(configuration.GetReloadToken,
-                () => Dispatcher.UIThread.Post(viewModel.ValidateDocumentation));
+                () => Dispatcher.UIThread.Post(viewModel.OnInterpretationConfigurationChanged));
             // Actualiza vigencia al cambiar el día y detecta PDFs locales eliminados durante la sesión.
             var validationTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
             validationTimer.Tick += (_, _) => viewModel.ValidateDocumentation();
@@ -42,6 +43,7 @@ public partial class App : Application
             desktop.Exit += (_, _) =>
             {
                 validationTimer.Stop(); reload.Dispose(); (configuration as IDisposable)?.Dispose();
+                viewModel.CancelInterpretation();
                 _httpClient.Dispose(); _creditRiskHttpClient.Dispose();
             };
         }

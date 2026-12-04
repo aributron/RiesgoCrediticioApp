@@ -93,6 +93,8 @@ Ante un fallo, el resultado anterior se limpia y se presenta **Evaluación no di
 
 Cada evaluación captura un DTO independiente, identificador de solicitud y revisión de datos. Editar datos, modificar la colección o reprocesar un documento invalida el resultado y solicita cancelación. Se descartan tanto respuestas exitosas como errores de una revisión anterior, aunque el servicio ignore la cancelación.
 
+El resultado ahora conserva un Id propio y la instantánea inmutable de los cuatro predictores utilizados. La interpretación IA es manual, usa esa instantánea y tiene estado/cancelación independientes. Sus fallos conservan el resultado ML. Ver `Tests/RiskInterpretationChecks/README.md`.
+
 ## Pruebas
 
 Desde la raíz del repositorio:
@@ -101,6 +103,7 @@ Desde la raíz del repositorio:
 dotnet run --project Tests/CreditRiskChecks/CreditRiskChecks.csproj
 dotnet run --project Tests/DocumentProcessingChecks/DocumentProcessingChecks.csproj
 dotnet run --project Tests/DocumentValidationChecks/DocumentValidationChecks.csproj
+dotnet run --project Tests/RiskInterpretationChecks/RiskInterpretationChecks.csproj
 ```
 
 Con FastAPI iniciado, verificar además el recorrido real:

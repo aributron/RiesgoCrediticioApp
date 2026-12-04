@@ -212,6 +212,59 @@
                                             <TextBlock Text="{Binding AssessmentResult.Descripcion}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource SecondaryForeground}" />
                                         </StackPanel>
                                     </Border>
+                                    <Separator />
+                                    <TextBlock Text="5. Interpretación de resultados mediante IA" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource PageForeground}" />
+                                    <TextBlock Text="Interpretación descriptiva generada mediante Inteligencia Artificial. No constituye una explicación matemática del modelo y requiere revisión del analista." FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource SecondaryForeground}" />
+                                    <TextBlock Text="Generá la interpretación después de obtener una evaluación ML válida y vigente. El resultado original se conserva aunque OpenAI no esté disponible." FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource SecondaryForeground}" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button Content="Generar interpretación" Command="{Binding GenerateInterpretationCommand}" />
+                                        <Button Content="Cancelar" Command="{Binding CancelInterpretationCommand}" IsVisible="{Binding IsInterpreting}" />
+                                    </StackPanel>
+                                    <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsInterpreting}" Height="4" />
+                                    <TextBlock Text="{Binding CurrentApplication.InterpretationStatusText}" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource PageForeground}" />
+                                    <TextBlock Text="{Binding CurrentApplication.InterpretationMessage}" TextWrapping="Wrap" Foreground="{DynamicResource SecondaryForeground}" />
+                                    <Border IsVisible="{Binding HasInterpretation}" BorderBrush="#8B5CF6" BorderThickness="2,0,0,0" Background="{DynamicResource BorderPanelBackground}" CornerRadius="8" Padding="16">
+                                        <StackPanel Spacing="12">
+                                            <TextBlock Text="Resumen de la evaluación" FontWeight="Bold" Foreground="{DynamicResource PageForeground}" />
+                                            <TextBlock Text="{Binding InterpretationResult.Summary}" TextWrapping="Wrap" Foreground="{DynamicResource PageForeground}" />
+                                            <Separator />
+                                            <TextBlock Text="Análisis descriptivo de las variables consideradas" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource PageForeground}" />
+                                            <TextBlock Text="{Binding InterpretedInputsText}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource SecondaryForeground}" />
+                                            <ItemsControl ItemsSource="{Binding InterpretationResult.VariablesAnalysis}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <StackPanel Spacing="3" Margin="0,0,0,10">
+                                                            <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource PageForeground}" />
+                                                            <TextBlock Text="{Binding Description}" TextWrapping="Wrap" Foreground="{DynamicResource SecondaryForeground}" />
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                            <Separator />
+                                            <TextBlock Text="Aspectos favorables observados" FontWeight="Bold" Foreground="{DynamicResource PageForeground}" />
+                                            <ItemsControl ItemsSource="{Binding InterpretationResult.FavorableAspects}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate><TextBlock Text="{Binding}" Margin="0,0,0,6" TextWrapping="Wrap" Foreground="{DynamicResource SecondaryForeground}" /></DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                            <TextBlock IsVisible="{Binding InterpretationResult.HasNoFavorableAspects}" Text="No se identificaron aspectos favorables adicionales con la información disponible." TextWrapping="Wrap" Foreground="{DynamicResource SecondaryForeground}" />
+                                            <Separator />
+                                            <TextBlock Text="Aspectos que requieren atención" FontWeight="Bold" Foreground="{DynamicResource PageForeground}" />
+                                            <ItemsControl ItemsSource="{Binding InterpretationResult.RiskAspects}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate><TextBlock Text="{Binding}" Margin="0,0,0,6" TextWrapping="Wrap" Foreground="{DynamicResource SecondaryForeground}" /></DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                            <TextBlock IsVisible="{Binding InterpretationResult.HasNoRiskAspects}" Text="No se identificaron aspectos adicionales en esta sección; esto no implica ausencia de riesgo." TextWrapping="Wrap" Foreground="{DynamicResource SecondaryForeground}" />
+                                            <Separator />
+                                            <TextBlock Text="Consideraciones para el analista" FontWeight="Bold" Foreground="{DynamicResource PageForeground}" />
+                                            <ItemsControl ItemsSource="{Binding InterpretationResult.AnalystConsiderations}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate><TextBlock Text="{Binding}" Margin="0,0,0,6" TextWrapping="Wrap" Foreground="{DynamicResource SecondaryForeground}" /></DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
                             </Grid>
                         </StackPanel>

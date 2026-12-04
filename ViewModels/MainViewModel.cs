@@ -21,6 +21,7 @@ public class MainViewModel : INotifyPropertyChanged
     private readonly IPdfTextExtractionService _pdfTextService;
     private readonly IDocumentExtractionService _documentExtractionService;
     private readonly DocumentValidationService _documentValidationService;
+    private readonly IRiskInterpretationService? _interpretationService;
     private readonly HashSet<Document> _observedDocuments = new();
     private CreditApplication _currentApplication = new();
     private string _selectedSection = "Evaluación";
@@ -36,15 +37,23 @@ public class MainViewModel : INotifyPropertyChanged
     private string _late60Input = string.Empty;
     private long _inputRevision;
     private CancellationTokenSource? _evaluationCts;
+    private CancellationTokenSource? _interpretationCts;
+    private long _interpretationRevision;
+    private bool _isInterpreting;
 
     public MainViewModel(IPdfTextExtractionService pdfTextService, IDocumentExtractionService documentExtractionService,
-        ICreditRiskService riskService, RiskLevelService riskLevels, DocumentValidationService? documentValidationService = null)
+        ICreditRiskService riskService, RiskLevelService riskLevels, DocumentValidationService? documentValidationService = null,
+        IRiskInterpretationService? interpretationService = null)
     {
         _riskService = riskService;
         _riskLevels = riskLevels;
         _pdfTextService = pdfTextService;
         _documentExtractionService = documentExtractionService;
         _documentValidationService = documentValidationService ?? new DocumentValidationService();
+        _interpretationService = interpretationService;
+        GenerateInterpretationCommand = new RelayCommand(async _ => await GenerateInterpretationAsync(),
+            _ => _interpretationService != null && !IsBusy && !IsInterpreting && HasCurrentAssessment());
+        CancelInterpretationCommand = new RelayCommand(_ => CancelInterpretation(), _ => IsInterpreting);
         EvaluateCommand = new RelayCommand(async _ => await EvaluateRiskAsync(),
             _ => !IsBusy && GetValidationErrors().Count == 0 && DocumentValidation.CanEvaluate);
         ValidateDocumentsCommand = new RelayCommand(_ => ValidateDocumentation(), _ => !IsBusy);
@@ -67,6 +76,21 @@ public class MainViewModel : INotifyPropertyChanged
     public RiskAssessment? AssessmentResult => CurrentApplication.Resultado;
     public bool HasAssessment => AssessmentResult != null;
     public DocumentValidationResult DocumentValidation => CurrentApplication.DocumentValidation;
+    public RiskInterpretation? InterpretationResult => CurrentApplication.Interpretation;
+    public bool HasInterpretation => InterpretationResult != null && AssessmentResult != null &&
+        InterpretationResult.AssessmentId == AssessmentResult.Id &&
+        CurrentApplication.InterpretationStatus == RiskInterpretationStatus.Available;
+    public bool IsInterpreting
+    {
+        get => _isInterpreting;
+        private set { _isInterpreting = value; OnPropertyChanged(); RefreshCommands(); }
+    }
+    // Valores de la instantánea ORIGINAL, nunca de variablesAnalysis/sourceResult generados por IA.
+    public string InterpretedInputsText => AssessmentResult == null ? string.Empty :
+        $"Variables evaluadas: edad {AssessmentResult.ModelInput.AgeYears} años; " +
+        $"ratio compromisos e ingresos {AssessmentResult.ModelInput.DebtRatio.ToString("G", CultureInfo.GetCultureInfo("es-AR"))}; " +
+        $"atrasos 30–59 días: {AssessmentResult.ModelInput.LatePayments30To59DaysLast24Months}; " +
+        $"atrasos 60–89 días: {AssessmentResult.ModelInput.LatePayments60To89DaysLast24Months} (últimos 24 meses).";
     public int ApplicationCount => Applications.Count;
     public int EvaluatedCount => Applications.Count(a => a.Resultado != null);
     public List<string> ThemeOptions { get; } = new() { "Claro", "Oscuro" };
@@ -76,6 +100,8 @@ public class MainViewModel : INotifyPropertyChanged
     public RelayCommand NewApplicationCommand { get; }
     public RelayCommand ProcessDocumentCommand { get; }
     public RelayCommand ValidateDocumentsCommand { get; }
+    public RelayCommand GenerateInterpretationCommand { get; }
+    public RelayCommand CancelInterpretationCommand { get; }
 
     // Texto para preservar campos vacíos/incorrectos sin interpretarlos como cero.
     public string IncomeInput
@@ -225,6 +251,14 @@ public class MainViewModel : INotifyPropertyChanged
     private void OnApplicationChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(CreditApplication.MontoSolicitado) or nameof(CreditApplication.PlazoMeses)) InputsChanged();
+        if (e.PropertyName == nameof(CreditApplication.Resultado))
+        {
+            InvalidateInterpretation();
+            NotifyEvaluationChanged();
+        }
+        if (e.PropertyName == nameof(CreditApplication.EvaluationStatus) &&
+            CurrentApplication.EvaluationStatus != CreditEvaluationStatus.Available)
+            InvalidateInterpretation();
     }
     private void OnCustomerChanged(object? sender, PropertyChangedEventArgs e) => InputsChanged();
     private void OnDocumentsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
@@ -264,6 +298,7 @@ public class MainViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(AssessmentResult));
         OnPropertyChanged(nameof(HasAssessment));
         OnPropertyChanged(nameof(EvaluatedCount));
+        OnPropertyChanged(nameof(InterpretedInputsText));
     }
     private void RefreshCommands()
     {
@@ -273,6 +308,8 @@ public class MainViewModel : INotifyPropertyChanged
         NewApplicationCommand.RaiseCanExecuteChanged();
         ProcessDocumentCommand.RaiseCanExecuteChanged();
         ValidateDocumentsCommand.RaiseCanExecuteChanged();
+        GenerateInterpretationCommand.RaiseCanExecuteChanged();
+        CancelInterpretationCommand.RaiseCanExecuteChanged();
     }
     private void RefreshValidation()
     {
@@ -332,6 +369,7 @@ public class MainViewModel : INotifyPropertyChanged
             response.ValidateContract();
             application.Resultado = new RiskAssessment
             {
+                ModelInput = input!,
                 ProbabilidadMorosidadGrave = response.DefaultProbability,
                 NivelRiesgo = _riskLevels.Classify(response.DefaultProbability),
                 VersionModelo = response.ModelVersion,
@@ -356,6 +394,7 @@ public class MainViewModel : INotifyPropertyChanged
     private void StartNewApplication()
     {
         if (IsBusy) return;
+        InvalidateInterpretation();
         CurrentCustomer.PropertyChanged -= OnCustomerChanged;
         Documents.CollectionChanged -= OnDocumentsChanged;
         CurrentApplication.PropertyChanged -= OnApplicationChanged;
@@ -369,10 +408,100 @@ public class MainViewModel : INotifyPropertyChanged
         Applications.Add(CurrentApplication);
         foreach (var name in new[] { nameof(CurrentApplication), nameof(CurrentCustomer), nameof(Documents),
             nameof(IncomeInput), nameof(AmountInput), nameof(TermInput), nameof(ApplicationCount),
-            nameof(AssessmentResult), nameof(HasAssessment), nameof(DocumentValidation), nameof(AgeInput), nameof(CommitmentsInput), nameof(Late30Input), nameof(Late60Input) })
+            nameof(AssessmentResult), nameof(HasAssessment), nameof(DocumentValidation), nameof(InterpretationResult), nameof(HasInterpretation),
+            nameof(InterpretedInputsText), nameof(AgeInput), nameof(CommitmentsInput), nameof(Late30Input), nameof(Late60Input) })
             OnPropertyChanged(name);
         RefreshValidation();
         SelectedSection = "Evaluación";
+    }
+
+    private bool HasCurrentAssessment()
+    {
+        if (AssessmentResult?.ModelInput == null || !AssessmentResult.ModelInput.IsValid() ||
+            CurrentApplication.EvaluationStatus != CreditEvaluationStatus.Available ||
+            !DocumentValidation.CanEvaluate || GetValidationErrors().Count != 0) return false;
+        try { RiskInterpretationRequest.FromAssessment(AssessmentResult).Validate(); return true; }
+        catch (InvalidDataException) { return false; }
+    }
+
+    private void NotifyInterpretationChanged()
+    {
+        OnPropertyChanged(nameof(InterpretationResult));
+        OnPropertyChanged(nameof(HasInterpretation));
+        RefreshCommands();
+    }
+
+    private void InvalidateInterpretation(string message = "")
+    {
+        _interpretationRevision++;
+        _interpretationCts?.Cancel();
+        CurrentApplication.Interpretation = null;
+        CurrentApplication.InterpretationStatus = RiskInterpretationStatus.NotGenerated;
+        CurrentApplication.InterpretationMessage = message;
+        NotifyInterpretationChanged();
+    }
+
+    public void CancelInterpretation()
+    {
+        if (IsInterpreting) InvalidateInterpretation("La generación fue cancelada. Podés reintentar.");
+    }
+
+    public async Task GenerateInterpretationAsync()
+    {
+        if (IsBusy || IsInterpreting) return;
+        RefreshValidation();
+        if (!HasCurrentAssessment()) return;
+        var assessment = AssessmentResult!;
+        var application = CurrentApplication;
+        var inputRevision = _inputRevision;
+        InvalidateInterpretation();
+        var interpretationRevision = _interpretationRevision;
+        using var cancellation = new CancellationTokenSource();
+        _interpretationCts = cancellation;
+        IsInterpreting = true;
+        application.InterpretationStatus = RiskInterpretationStatus.Generating;
+        application.InterpretationMessage = "Consultando OpenAI para describir la evaluación vigente…";
+        bool IsCurrent() => application.Id == CurrentApplication.Id && AssessmentResult?.Id == assessment.Id &&
+            inputRevision == _inputRevision && interpretationRevision == _interpretationRevision;
+        void Fail(string message)
+        {
+            if (!IsCurrent()) return;
+            // Fallos del agente nunca escriben sobre Resultado, EvaluationStatus ni EvaluationMessage.
+            application.Interpretation = null;
+            application.InterpretationStatus = RiskInterpretationStatus.Unavailable;
+            application.InterpretationMessage = message;
+            NotifyInterpretationChanged();
+        }
+        try
+        {
+            if (_interpretationService == null) throw new RiskInterpretationException("El servicio de interpretación no está configurado.");
+            var input = RiskInterpretationRequest.FromAssessment(assessment);
+            input.Validate();
+            var result = await _interpretationService.InterpretAsync(input, cancellation.Token);
+            if (!IsCurrent() || cancellation.IsCancellationRequested) return;
+            RefreshValidation();
+            if (!IsCurrent() || !HasCurrentAssessment()) return;
+            result.Validate(input);
+            application.Interpretation = result.Freeze() with { AssessmentId = assessment.Id };
+            application.InterpretationStatus = RiskInterpretationStatus.Available;
+            application.InterpretationMessage = "Contenido descriptivo disponible para revisión del analista.";
+            NotifyInterpretationChanged();
+        }
+        catch (RiskInterpretationException ex) { Fail(ex.Message); }
+        catch (InvalidDataException ex) { Fail(ex.Message); }
+        catch (OperationCanceledException) { Fail("La generación fue cancelada. Podés reintentar."); }
+        catch (Exception) { Fail("No se pudo generar la interpretación. Podés reintentar; el resultado ML se conserva."); }
+        finally
+        {
+            if (ReferenceEquals(_interpretationCts, cancellation)) _interpretationCts = null;
+            IsInterpreting = false;
+        }
+    }
+
+    public void OnInterpretationConfigurationChanged()
+    {
+        InvalidateInterpretation("La configuración cambió. Volvé a generar la interpretación con la configuración actual.");
+        RefreshValidation();
     }
 
     private async Task PickAndAddDocumentsAsync()
