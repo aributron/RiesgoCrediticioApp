@@ -75,8 +75,19 @@ public class MainViewModel : INotifyPropertyChanged
     public ObservableCollection<Document> Documents => CurrentApplication.Documents;
     public RiskAssessment? AssessmentResult => CurrentApplication.Resultado;
     public bool HasAssessment => AssessmentResult != null;
+    public bool IsLowRisk => AssessmentResult?.NivelRiesgo == "Bajo";
+    public bool IsMediumRisk => AssessmentResult?.NivelRiesgo == "Medio";
+    public bool IsHighRisk => AssessmentResult?.NivelRiesgo == "Alto";
     public DocumentValidationResult DocumentValidation => CurrentApplication.DocumentValidation;
     public RiskInterpretation? InterpretationResult => CurrentApplication.Interpretation;
+    public IReadOnlyList<InterpretationVariable> ObjectiveVariables => AssessmentResult == null
+        ? Array.Empty<InterpretationVariable>() : ObjectiveVariableDescriptionService.Describe(AssessmentResult);
+    public IReadOnlyList<string> ObjectiveFavorableAspects => AssessmentResult == null
+        ? Array.Empty<string>() : ObjectiveVariableDescriptionService.FavorableObservations(AssessmentResult);
+    public IReadOnlyList<string> ObjectiveRiskAspects => AssessmentResult == null
+        ? Array.Empty<string>() : ObjectiveVariableDescriptionService.AttentionObservations(AssessmentResult);
+    public bool HasNoObjectiveFavorableAspects => ObjectiveFavorableAspects.Count == 0;
+    public bool HasNoObjectiveRiskAspects => ObjectiveRiskAspects.Count == 0;
     public bool HasInterpretation => InterpretationResult != null && AssessmentResult != null &&
         InterpretationResult.AssessmentId == AssessmentResult.Id &&
         CurrentApplication.InterpretationStatus == RiskInterpretationStatus.Available;
@@ -88,7 +99,7 @@ public class MainViewModel : INotifyPropertyChanged
     // Valores de la instantánea ORIGINAL, nunca de variablesAnalysis/sourceResult generados por IA.
     public string InterpretedInputsText => AssessmentResult == null ? string.Empty :
         $"Variables evaluadas: edad {AssessmentResult.ModelInput.AgeYears} años; " +
-        $"ratio compromisos e ingresos {AssessmentResult.ModelInput.DebtRatio.ToString("G", CultureInfo.GetCultureInfo("es-AR"))}; " +
+        $"ratio de compromisos y gastos sobre ingresos brutos {AssessmentResult.ModelInput.DebtRatio.ToString("0.##%", CultureInfo.GetCultureInfo("es-AR")).Replace("%", " %")}; " +
         $"atrasos 30–59 días: {AssessmentResult.ModelInput.LatePayments30To59DaysLast24Months}; " +
         $"atrasos 60–89 días: {AssessmentResult.ModelInput.LatePayments60To89DaysLast24Months} (últimos 24 meses).";
     public int ApplicationCount => Applications.Count;
@@ -297,8 +308,16 @@ public class MainViewModel : INotifyPropertyChanged
     {
         OnPropertyChanged(nameof(AssessmentResult));
         OnPropertyChanged(nameof(HasAssessment));
+        OnPropertyChanged(nameof(IsLowRisk));
+        OnPropertyChanged(nameof(IsMediumRisk));
+        OnPropertyChanged(nameof(IsHighRisk));
         OnPropertyChanged(nameof(EvaluatedCount));
         OnPropertyChanged(nameof(InterpretedInputsText));
+        OnPropertyChanged(nameof(ObjectiveVariables));
+        OnPropertyChanged(nameof(ObjectiveFavorableAspects));
+        OnPropertyChanged(nameof(ObjectiveRiskAspects));
+        OnPropertyChanged(nameof(HasNoObjectiveFavorableAspects));
+        OnPropertyChanged(nameof(HasNoObjectiveRiskAspects));
     }
     private void RefreshCommands()
     {
@@ -409,7 +428,8 @@ public class MainViewModel : INotifyPropertyChanged
         foreach (var name in new[] { nameof(CurrentApplication), nameof(CurrentCustomer), nameof(Documents),
             nameof(IncomeInput), nameof(AmountInput), nameof(TermInput), nameof(ApplicationCount),
             nameof(AssessmentResult), nameof(HasAssessment), nameof(DocumentValidation), nameof(InterpretationResult), nameof(HasInterpretation),
-            nameof(InterpretedInputsText), nameof(AgeInput), nameof(CommitmentsInput), nameof(Late30Input), nameof(Late60Input) })
+            nameof(InterpretedInputsText), nameof(ObjectiveVariables), nameof(ObjectiveFavorableAspects), nameof(ObjectiveRiskAspects),
+            nameof(HasNoObjectiveFavorableAspects), nameof(HasNoObjectiveRiskAspects), nameof(AgeInput), nameof(CommitmentsInput), nameof(Late30Input), nameof(Late60Input) })
             OnPropertyChanged(name);
         RefreshValidation();
         SelectedSection = "Evaluación";
@@ -613,6 +633,12 @@ public class MainViewModel : INotifyPropertyChanged
             resources["BorderPanelBackground"] = new SolidColorBrush(Color.Parse(isDark ? "#1B2430" : "#F1F5F9"));
             resources["InputBackground"] = new SolidColorBrush(Color.Parse(isDark ? "#111827" : "#FFFFFF"));
             resources["InputForeground"] = new SolidColorBrush(Color.Parse(isDark ? "#E5E7EB" : "#111827"));
+            resources["LowRiskBackground"] = new SolidColorBrush(Color.Parse(isDark ? "#143525" : "#DCFCE7"));
+            resources["LowRiskForeground"] = new SolidColorBrush(Color.Parse(isDark ? "#86EFAC" : "#166534"));
+            resources["MediumRiskBackground"] = new SolidColorBrush(Color.Parse(isDark ? "#422F10" : "#FEF3C7"));
+            resources["MediumRiskForeground"] = new SolidColorBrush(Color.Parse(isDark ? "#FDE68A" : "#854D0E"));
+            resources["HighRiskBackground"] = new SolidColorBrush(Color.Parse(isDark ? "#451A1A" : "#FEE2E2"));
+            resources["HighRiskForeground"] = new SolidColorBrush(Color.Parse(isDark ? "#FCA5A5" : "#991B1B"));
         }
 
     public event PropertyChangedEventHandler? PropertyChanged;

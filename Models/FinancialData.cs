@@ -20,5 +20,11 @@ public sealed class FinancialData
     public required DateOnly? ReceiptDate { get; init; }
     [JsonPropertyName("employmentSeniorityMonths")]
     public required int? EmploymentSeniorityMonths { get; init; }
+    // Diagnóstico local del campo complementario, sin modificar el contrato enviado a OpenAI.
+    [JsonIgnore]
+    public string EmploymentSeniorityMessage { get; init; } = string.Empty;
+    [JsonIgnore]
+    public string EmploymentSeniorityDisplay => EmploymentSeniorityMonths?.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        ?? "Pendiente de revisión";
 }
 

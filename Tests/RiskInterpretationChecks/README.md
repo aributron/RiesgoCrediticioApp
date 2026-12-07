@@ -8,7 +8,7 @@ Cada `RiskAssessment` conserva un `Id` local y el `ModelInput` de cuatro predict
 
 El servicio tiene estado, cancelación y mensajes propios. En producción se inyecta explícitamente desde `App.axaml.cs`; el parámetro opcional del ViewModel permite conservar las suites anteriores sin introducir llamadas a IA.
 
-El resultado ML, probabilidad, nivel, horizonte, evento y versión se siguen mostrando desde `AssessmentResult`. `sourceResult` es únicamente un control de correspondencia y no alimenta ninguna etiqueta numérica de la interfaz. Las instrucciones piden no duplicar esos resultados en la narrativa.
+El resultado ML, probabilidad, nivel, horizonte, evento y versión se muestran desde `AssessmentResult`. `sourceResult` controla correspondencia. El resumen menciona el nivel recibido y contextualiza el caso. Los textos visibles expresan el ratio como porcentaje, mientras el contrato conserva su decimal original.
 
 ## Configuración y uso
 
@@ -58,39 +58,17 @@ Este ejemplo es una respuesta de prueba, no una generación real de OpenAI. La e
     "targetEvent": "delinquency_90_days_or_more",
     "modelVersion": "gmsc-logreg-v1"
   },
-  "summary": "La estimación orienta la revisión del caso y expresa incertidumbre sobre un evento futuro. Debe contextualizarse con las limitaciones del baseline académico.",
-  "variablesAnalysis": [
-    {
-      "variable": "ageYears",
-      "description": "La edad sitúa el perfil declarado, sin permitir atribuirle una contribución individual al resultado."
-    },
-    {
-      "variable": "debtRatio",
-      "description": "El ratio reúne obligaciones y gastos habituales sobre ingreso bruto; por sí solo no determina capacidad de pago."
-    },
-    {
-      "variable": "latePayments30To59DaysLast24Months",
-      "description": "Conviene contextualizar los atrasos declarados, sin inferir su causa ni su contribución al modelo."
-    },
-    {
-      "variable": "latePayments60To89DaysLast24Months",
-      "description": "Este intervalo describe solo una parte del historial y no sustituye información crediticia externa."
-    }
-  ],
-  "favorableAspects": [
-    "No se declaran atrasos en el intervalo de mayor duración informado; esto no garantiza cumplimiento futuro."
-  ],
-  "riskAspects": [
-    "Los atrasos declarados requieren revisar su contexto y la calidad de la información disponible."
-  ],
+  "summary": "La solicitud presenta un nivel de riesgo Medio. Presenta antecedentes de atrasos declarados en los intervalos informados que corresponde verificar.",
   "analystConsiderations": [
-    "El historial es declarado y no fue verificado mediante fuentes externas.",
-    "La interpretación no determina el aporte de cada variable ni sustituye la revisión del analista."
+    "Confirmar qué gastos y obligaciones se incluyeron en los compromisos mensuales.",
+    "Precisar el período de los atrasos declarados y verificar su correspondencia con los últimos veinticuatro meses."
   ]
 }
 ```
 
-Todos los campos son obligatorios. Se rechazan propiedades desconocidas y duplicadas en cada objeto, estructuras incorrectas, textos vacíos y datos incompatibles. Se exige exactamente un análisis por cada predictor. Resumen: hasta 1200 caracteres; descripciones y elementos: hasta 600; máximo tres elementos por lista. Las listas de aspectos favorables/de atención pueden estar vacías, pero debe existir al menos una consideración para el analista.
+Los tres campos son obligatorios. Se rechazan propiedades desconocidas y duplicadas en cada objeto, estructuras incorrectas, textos vacíos y datos incompatibles. El contrato excluye `variablesAnalysis`, `favorableAspects` y `riskAspects`: su presencia es un error de contrato. Resumen: hasta 1200 caracteres; entre una y tres consideraciones no vacías de hasta 600 caracteres cada una.
+
+Las descripciones de los cuatro predictores y las dos listas de observaciones se generan en C# desde la instantánea de `RiskAssessment`, con textos declarativos neutrales, porcentajes y singular/plural. Las listas locales pueden estar vacías, sin inventar elementos para completarlas.
 
 `sourceResult` debe coincidir con la evaluación original. Sus números se comparan como coeficiente y exponente decimales exactos mediante BigInteger, sin epsilon ni redondeo a double: `0.23`, `0.2300` y `2.3e-1` son equivalentes; `0.230000000000000001` es una alteración y se rechaza. Se aplica también al horizonte (`24`, `24.0`, `2.4e1`). Hay límites de longitud/profundidad para respuestas y números.
 
@@ -98,21 +76,36 @@ La respuesta válida se congela en colecciones de solo lectura. Fecha, modelo de
 
 ## Prompt utilizado
 
-El texto exacto está en `Services/RiskInterpretationService.cs`, constante pública `Instructions`, versión `credit-risk-description-v1`. Forma el mensaje de sistema; el único mensaje de usuario contiene el JSON de nueve campos.
+Las secciones visuales de análisis de variables, aspectos favorables y aspectos que requieren atención utilizan `ObjectiveVariableDescriptionService` a través de `MainViewModel.ObjectiveVariables`, `ObjectiveFavorableAspects` y `ObjectiveRiskAspects`. El servicio recibe exclusivamente `RiskAssessment` y lee su `ModelInput` inmutable. Sus textos identifican datos declarados y no afirman verificación externa. No contiene juicios sobre edad, equilibrio financiero, dificultades ni contribuciones individuales. Su contenido no procede de OpenAI.
+
+La respuesta de OpenAI tiene tres campos: `sourceResult`, `summary` y `analystConsiderations`. Las cinco secciones visuales se conservan: dos generativas y tres determinísticas. Las listas locales solo consideran los dos conteos de atrasos: cero genera una observación favorable limitada a ese intervalo; un conteo positivo genera un aspecto que requiere revisión, con su cantidad exacta, intervalo y últimos 24 meses. Edad y ratio nunca añaden ni alteran estas listas.
+
+| Caso | Atrasos 30–59 / 60–89 | Observaciones favorables | Aspectos que requieren atención |
+| --- | --- | --- | --- |
+| Bajo, ratio 15 % | 0 / 0 | Ausencia declarada en cada uno de los dos intervalos | Ninguno |
+| Medio, ratio 35 % | 1 / 0 | Ausencia declarada de atrasos de 60–89 días | Un atraso declarado de 30–59 días |
+| Alto, ratio 80 % | 5 / 3 | Ninguna | Cinco atrasos declarados de 30–59 días y tres de 60–89 días |
+
+Cada texto explicita los últimos 24 meses. Son observaciones descriptivas, no contribuciones matemáticas al resultado ML.
+
+El texto exacto está en `Services/RiskInterpretationService.cs`, constante pública `Instructions`, versión `credit-risk-description-v4`. Forma el mensaje de sistema; el único mensaje de usuario contiene el JSON de nueve campos.
 
 El prompt pide contexto útil y breve, sin limitarse a repetir números, y establece:
 
 - Copiar `sourceResult` sin modificar probabilidad, clasificación, horizonte, evento ni versión.
-- Mantener los resultados numéricos y la clasificación en la tarjeta original de C#, evitando duplicarlos en la narrativa.
+- Mencionar el nivel de riesgo en un resumen breve e individual, sin repetir todos los datos ni las otras secciones.
+- Mostrar el ratio de compromisos y gastos sobre ingresos brutos como porcentaje en los textos, manteniendo el decimal en el contrato.
 - Describir únicamente los cuatro predictores y hechos proporcionados.
 - No inventar pesos, importancia, contribuciones individuales, causalidad ni explicaciones matemáticas.
-- No calificar edad o ratio como favorables/adversos sin evidencia o criterios proporcionados.
+- No calificar edad o ratio como favorables/adversos, adecuados, equilibrados o excesivos.
 - Distinguir ratio de compromisos/gastos de un ratio exclusivamente de deudas; no inferir capacidad de pago o ahorro.
 - No inferir ausencia de todo historial de mora por un conteo cero en un intervalo.
-- Recordar que el historial es declarado y que el baseline histórico externo no demuestra validación argentina ni calibración uniforme.
+- Identificar el historial como declarado, precisar los intervalos de mora y evitar inferir regularización, comportamientos personales o contribuciones individuales.
+- Formular verificaciones concretas sobre la información disponible, incluida la composición de los compromisos y gastos declarados, sin inferir solvencia. Las limitaciones metodológicas se muestran en un texto fijo de evaluación.
 - No aprobar, rechazar, recomendar otorgamiento ni presentar estimaciones como garantías.
+- Incluir ejemplos concretos permitidos y prohibidos sobre edad, ratio, intervalos declarados y atribuciones matemáticas. Los valores de los ejemplos no autorizan a agregarlos a otros casos.
 - No introducir identidad, documentación, monto, plazo, antigüedad ni otras variables no recibidas.
-- Permitir listas vacías y limitar extensión de las cinco secciones.
+- Generar solo resumen y consideraciones. Reservar cantidades exactas, edad y cifras del ratio para las secciones determinísticas y evitar repeticiones entre textos.
 
 La aplicación añade una aclaración fija: **Interpretación descriptiva generada mediante Inteligencia Artificial. No constituye una explicación matemática del modelo y requiere revisión del analista.**
 
@@ -157,8 +150,8 @@ El modo integración de interpretación consume FastAPI real, pero sustituye Ope
 
 Resultados comprobados:
 
-- 716 comprobaciones de interpretación aisladas; 725 al incluir FastAPI real.
-- 194 comprobaciones de procesamiento documental.
+- 819 comprobaciones de interpretación aisladas; 864 con FastAPI real y los tres perfiles de edad 40. Incluyen el prompt v4, las tres secciones locales, rechazo de las listas generativas del contrato anterior, invariancia de observaciones ante cambios de edad/ratio, los tres perfiles manuales y geometría de tarjetas en anchos de 512, 650 y 1000 unidades.
+- 310 comprobaciones de procesamiento documental, incluido el PDF real con antigüedad explícita de 72 meses.
 - 148 comprobaciones de validación documental.
 - 236 comprobaciones crediticias aisladas; 239 con FastAPI real.
 - 33 pruebas Python, incluyendo integridad de artefacto y consistencia con el pipeline.
@@ -170,6 +163,20 @@ Las pruebas Python requirieron ejecución fuera del sandbox por restricciones de
 
 ## Casos manuales recomendados
 
+### Verificación del prompt v4 y las observaciones locales
+
+Secciones 1 y 2 conservan sus columnas. Las secciones 3, 4 y 5 utilizan el ancho completo. `Controls/ResponsiveGridPanel.cs` distribuye tarjetas de validación, análisis de variables y aspectos favorables/de atención según el ancho disponible. La etiqueta de riesgo mantiene texto y utiliza verde, ámbar o rojo.
+
+Las seis combinaciones de texto/fondo de riesgo en temas claro y oscuro tienen contraste calculado entre 6,15:1 y 10,25:1. La geometría se comprueba mediante medición y disposición de controles Avalonia. La revisión visual interactiva sigue siendo una comprobación manual.
+
+La sección de evaluación muestra el texto fijo aprobado sobre finalidad académica, validación adicional para Argentina y cautela con probabilidades elevadas. El informe individual se concentra en la solicitud.
+
+Repetir los tres casos informados por el usuario con edad de 40 años y ratios decimales 0,15, 0,35 y 0,80, con atrasos 0/0, 1/0 y 5/3 respectivamente. Los resultados manuales informados fueron 5,71 % / Bajo, 10,24 % / Medio y 96,94 % / Alto. La suite usa estos valores redondeados como fixtures estructurales, sin certificar la calidad de futuras respuestas reales.
+
+En la verificación de este incremento se consultó FastAPI real y se reprodujeron los tres porcentajes informados. Las respuestas de OpenAI se probaron mediante HTTP controlado. La revisión de redacción del prompt v4 con llamadas reales y la revisión visual interactiva están pendientes de ejecución manual. La validación estructural comprueba el contrato, los metadatos y el prompt enviado; no certifica la calidad semántica de futuras respuestas del proveedor.
+
+Revisar en ventanas de 900, 1200 y 1366 píxeles, y en ambos temas, que las tarjetas se distribuyan o apilen sin recortes, que el ratio visible sea 15 %, 35 % u 80 % y que el resumen mencione el nivel correcto sin generalizar los intervalos de mora ni introducir causas o valoraciones demográficas.
+
 1. Obtener una evaluación con documentación vigente y comprobar que no se llama automáticamente al agente.
 2. Pulsar **Generar interpretación**: observar progreso y cinco secciones; contrastar su contenido con los predictores originales y el resultado.
 3. Repetir con perfiles que produzcan Bajo, Medio y Alto, sin modificar umbrales ni forzar probabilidades del modelo.
@@ -180,10 +187,12 @@ Las pruebas Python requirieron ejecución fuera del sandbox por restricciones de
 8. Probar clave ausente/inválida o desconexión: ML debe permanecer visible; corregir configuración y reintentar.
 9. Cambiar configuración del agente: invalida la interpretación y conserva ML si la documentación sigue vigente.
 10. Revisar legibilidad y contraste en temas claro y oscuro, incluidas listas vacías y mensajes largos.
+11. Con 0/0 comprobar dos observaciones favorables y ninguna de atención; con 1/0, una en cada lista; con 5/3, ninguna favorable y dos de atención que conserven exactamente cinco y tres. Todas deben indicar intervalo y últimos 24 meses.
+12. Confirmar que la edad y el ratio no aparecen como valoraciones favorables/adversas y que el agente solo contextualiza el resultado y sugiere verificaciones concretas. No debe atribuir contribuciones individuales ni confundir datos declarados con verificados.
 
 ## Límites y diferencias respecto de la propuesta
 
-Se conserva el alcance aprobado. Se añade comparación decimal exacta para representaciones equivalentes, botón explícito de cancelación y la instrucción de no duplicar resultados ML en la prosa. No cambian Python, sus predictores, el contrato FastAPI, los umbrales ni las reglas documentales.
+Este incremento incorpora el prompt v4 y las observaciones favorables/de atención en C#. La distribución visual se conserva y se adaptan únicamente los enlaces de datos de las dos listas y sus estados vacíos. Se mantienen comparación decimal exacta, cancelación e invalidación. Python, sus predictores, el contrato FastAPI, los umbrales, las reglas y el procesamiento documentales conservan su implementación.
 
 La validación del esquema y `sourceResult` no certifica la fidelidad de todo el lenguaje natural. Un texto puede contener errores aunque su metadata coincida: requiere revisión humana y pruebas manuales con OpenAI real antes de la demostración. No se implementa un verificador semántico formal ni se usa otra IA para decidir si la respuesta es correcta.
 

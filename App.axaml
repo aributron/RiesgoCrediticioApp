@@ -3,6 +3,12 @@
              x:Class="RiesgoFiscalApp.App"
              RequestedThemeVariant="Light">
     <Application.Resources>
+        <SolidColorBrush x:Key="LowRiskBackground" Color="#DCFCE7" />
+        <SolidColorBrush x:Key="LowRiskForeground" Color="#166534" />
+        <SolidColorBrush x:Key="MediumRiskBackground" Color="#FEF3C7" />
+        <SolidColorBrush x:Key="MediumRiskForeground" Color="#854D0E" />
+        <SolidColorBrush x:Key="HighRiskBackground" Color="#FEE2E2" />
+        <SolidColorBrush x:Key="HighRiskForeground" Color="#991B1B" />
         <SolidColorBrush x:Key="WindowBackground" Color="#F4F7FB" />
         <SolidColorBrush x:Key="ShellBackground" Color="#0B1220" />
         <SolidColorBrush x:Key="SidebarBackground" Color="#0F172A" />

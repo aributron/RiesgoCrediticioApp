@@ -43,6 +43,9 @@ public class Document : INotifyPropertyChanged
         FinancialData = data;
         ProcessingStatus = DocumentProcessingStatus.Processed;
         ProcessingMessage = "Extracción disponible. Los campos ausentes se muestran como No obtenido.";
+        if (!string.IsNullOrWhiteSpace(data.EmploymentSeniorityMessage))
+            ProcessingMessage += " " + (data.EmploymentSeniorityMonths == null ? "Antigüedad laboral pendiente de revisión. " : "") +
+                data.EmploymentSeniorityMessage;
         NotifyProcessingChanged();
     }
 

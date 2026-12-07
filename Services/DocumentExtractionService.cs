@@ -20,7 +20,7 @@ public sealed class DocumentExtractionService : IDocumentExtractionService
     private readonly HttpClient _httpClient;
     private readonly IConfiguration _configuration;
     private static readonly string[] Fields =
-        { "employeeFullName", "employeeDni", "employeeCuil", "employer", "grossIncome", "netIncome", "receiptDate", "employmentSeniorityMonths" };
+        { "employeeFullName", "employeeDni", "employeeCuil", "employer", "grossIncome", "netIncome", "receiptDate", "employmentSeniorityText", "employmentStartDate" };
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
@@ -41,10 +41,15 @@ public sealed class DocumentExtractionService : IDocumentExtractionService
         bases imponibles, acumulados o importes individuales con los totales del recibo.
         receiptDate: fecha inequívoca del recibo en yyyy-MM-dd; no inventes el día de un período mensual,
         no la sustituyas por la fecha de ingreso laboral ni uses la fecha actual.
-        employmentSeniorityMonths: meses enteros de antigüedad explícita (convertí años a meses),
-        o meses completos calculados SOLO si el documento contiene fecha de ingreso y fecha del recibo
-        inequívocas. Restá un mes si el día del recibo es anterior al día de ingreso.
-        Si falta una fecha necesaria, hay fechas contradictorias o no puede determinarse, usá null.
+        employmentSeniorityText: copiá literalmente el fragmento que indica antigüedad laboral,
+        incluyendo años, meses y equivalencias entre paréntesis si aparecen. Ejemplo: "6 años (72 meses)".
+        No conviertas, redondees ni recalcules antigüedad. No uses importes del rubro antigüedad como tiempo.
+        Si aparece un valor explícito de 72 meses, copiá ese valor, nunca lo sustituyas por 73.
+        Si hay valores explícitos contradictorios, conservá ambos en el fragmento, no elijas uno.
+        Si la antigüedad explícita está ausente, devolvé null.
+        employmentStartDate: fecha inequívoca de ingreso laboral en yyyy-MM-dd, o null si falta o es ambigua.
+        No calcules antigüedad mediante fechas. El cálculo se realiza exclusivamente en C#.
+        Nunca uses la fecha actual para completar fechas ni antigüedad del documento.
         No calcules riesgo, no compares contra datos declarados y no evalúes al solicitante.
         """;
 
@@ -59,9 +64,10 @@ public sealed class DocumentExtractionService : IDocumentExtractionService
             "grossIncome": {"type": ["number", "null"]},
             "netIncome": {"type": ["number", "null"]},
             "receiptDate": {"type": ["string", "null"]},
-            "employmentSeniorityMonths": {"type": ["integer", "null"]}
+            "employmentSeniorityText": {"type": ["string", "null"]},
+            "employmentStartDate": {"type": ["string", "null"]}
           },
-          "required": ["employeeFullName", "employeeDni", "employeeCuil", "employer", "grossIncome", "netIncome", "receiptDate", "employmentSeniorityMonths"],
+          "required": ["employeeFullName", "employeeDni", "employeeCuil", "employer", "grossIncome", "netIncome", "receiptDate", "employmentSeniorityText", "employmentStartDate"],
           "additionalProperties": false
         }
         """;
@@ -139,7 +145,7 @@ public sealed class DocumentExtractionService : IDocumentExtractionService
             var content = message.GetProperty("content").GetString();
             if (string.IsNullOrWhiteSpace(content))
                 throw new DocumentExtractionException("OpenAI devolvió una respuesta vacía.");
-            return ParseFinancialData(content);
+            return ParseFinancialData(content, receiptText);
         }
         catch (DocumentExtractionException) { throw; }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -157,17 +163,18 @@ public sealed class DocumentExtractionService : IDocumentExtractionService
         }
     }
 
-    private static FinancialData ParseFinancialData(string json)
+    private static FinancialData ParseFinancialData(string json, string receiptText)
     {
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object)
             throw new JsonException("Se esperaba un objeto.");
         var names = root.EnumerateObject().Select(p => p.Name).ToArray();
-        if (names.Length != Fields.Length || names.Distinct().Count() != Fields.Length ||
-            Fields.Any(name => !names.Contains(name)))
+        var coreFields = Fields.Where(name => name is not "employmentSeniorityText" and not "employmentStartDate");
+        if (names.Distinct().Count() != names.Length || names.Any(name => !Fields.Contains(name)) ||
+            coreFields.Any(name => !names.Contains(name)))
             throw new JsonException("Contrato de campos incorrecto.");
-        var data = JsonSerializer.Deserialize<FinancialData>(json, JsonOptions)
+        var data = JsonSerializer.Deserialize<ReceiptExtraction>(json, JsonOptions)
             ?? throw new JsonException("Respuesta nula.");
         // Tipos/estructura aquí; las inconsistencias financieras se clasifican en C# después.
         if (new[] { data.EmployeeFullName, data.EmployeeDni, data.EmployeeCuil, data.Employer }
@@ -177,7 +184,47 @@ public sealed class DocumentExtractionService : IDocumentExtractionService
             !DateOnly.TryParseExact(root.GetProperty("receiptDate").GetString(), "yyyy-MM-dd",
                 CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
             throw new JsonException("Fecha inválida.");
-        return data;
+        // Los campos complementarios se interpretan de forma aislada. Un formato inválido en
+        // ellos no descarta la identidad, los ingresos ni la fecha esencial del recibo ya validados.
+        var notes = new List<string>();
+        string? explicitText = null;
+        if (data.EmploymentSeniorityText.ValueKind == JsonValueKind.String)
+            explicitText = data.EmploymentSeniorityText.GetString();
+        else if (data.EmploymentSeniorityText.ValueKind == JsonValueKind.Undefined)
+            notes.Add("La respuesta omitió el fragmento de antigüedad.");
+        else if (data.EmploymentSeniorityText.ValueKind != JsonValueKind.Null)
+            notes.Add("El fragmento de antigüedad devuelto tiene un formato inválido.");
+        DateOnly? employmentStartDate = null;
+        if (data.EmploymentStartDate.ValueKind == JsonValueKind.String &&
+            DateOnly.TryParseExact(data.EmploymentStartDate.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var startDate))
+            employmentStartDate = startDate;
+        else if (data.EmploymentStartDate.ValueKind == JsonValueKind.Undefined)
+            notes.Add("La respuesta omitió la fecha de ingreso.");
+        else if (data.EmploymentStartDate.ValueKind != JsonValueKind.Null)
+            notes.Add("La fecha de ingreso devuelta no tiene un formato inequívoco válido.");
+        var seniority = EmploymentSeniorityService.ResolveDetailed(explicitText, employmentStartDate, data.ReceiptDate, receiptText);
+        if (seniority.Message.Length > 0) notes.Add(seniority.Message);
+        return new FinancialData
+        {
+            EmployeeFullName = data.EmployeeFullName, EmployeeDni = data.EmployeeDni, EmployeeCuil = data.EmployeeCuil,
+            Employer = data.Employer, GrossIncome = data.GrossIncome, NetIncome = data.NetIncome, ReceiptDate = data.ReceiptDate,
+            EmploymentSeniorityMonths = seniority.Months,
+            EmploymentSeniorityMessage = string.Join(" ", notes)
+        };
+    }
+
+    private sealed class ReceiptExtraction
+    {
+        [JsonPropertyName("employeeFullName")] public required string? EmployeeFullName { get; init; }
+        [JsonPropertyName("employeeDni")] public required string? EmployeeDni { get; init; }
+        [JsonPropertyName("employeeCuil")] public required string? EmployeeCuil { get; init; }
+        [JsonPropertyName("employer")] public required string? Employer { get; init; }
+        [JsonPropertyName("grossIncome")] public required decimal? GrossIncome { get; init; }
+        [JsonPropertyName("netIncome")] public required decimal? NetIncome { get; init; }
+        [JsonPropertyName("receiptDate")] public required DateOnly? ReceiptDate { get; init; }
+        [JsonPropertyName("employmentSeniorityText")] public JsonElement EmploymentSeniorityText { get; init; }
+        [JsonPropertyName("employmentStartDate")] public JsonElement EmploymentStartDate { get; init; }
     }
 }
 

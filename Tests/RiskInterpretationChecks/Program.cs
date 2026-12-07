@@ -30,12 +30,12 @@ IConfiguration Config(params (string Key, string? Value)[] overrides)
     foreach (var pair in overrides) values[pair.Key] = pair.Value;
     return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
 }
-RiskAssessment Assessment(double probability = 0.1164822345899684) => new()
+RiskAssessment Assessment(double probability = 0.1164822345899684, int age = 35, double ratio = 0.35, int late30 = 1, int late60 = 0) => new()
 {
     ModelInput = new CreditRiskRequest
     {
-        AgeYears = 35, DebtRatio = 0.35,
-        LatePayments30To59DaysLast24Months = 1, LatePayments60To89DaysLast24Months = 0
+        AgeYears = age, DebtRatio = ratio,
+        LatePayments30To59DaysLast24Months = late30, LatePayments60To89DaysLast24Months = late60
     },
     ProbabilidadMorosidadGrave = probability, NivelRiesgo = new RiskLevelService().Classify(probability),
     HorizonteMeses = 24, EventoObjetivo = CreditRiskResponse.ExpectedTargetEvent, VersionModelo = "gmsc-logreg-v1"
@@ -75,6 +75,87 @@ MainViewModel Vm(IRiskInterpretationService agent, ICreditRiskService? risk = nu
 }
 try
 {
+    Check(RiskInterpretationService.PromptVersion == "credit-risk-description-v4", "Prompt v4");
+    foreach (var example in new[] { "Su edad indica estabilidad financiera o madurez laboral",
+        "Existe equilibrio entre ingresos y obligaciones", "Los atrasos demuestran dificultades financieras o mala gestión",
+        "Regularizó sus deudas", "Este predictor elevó/redujo la probabilidad", "El ratio del 15 % es favorable",
+        "La edad de 40 años es un aspecto favorable", "Declara un atraso en cada intervalo",
+        "cinco de 30–59 días y tres de 60–89 días", "Verificar la composición de los compromisos y gastos declarados" })
+        Check(RiskInterpretationService.Instructions.Contains(example), "Ejemplos concretos del prompt v4");
+    foreach (var (ratio, count, expected) in new[] { (0.15, 0, "15 %"), (0.35, 1, "35 %"), (0.80, 3, "80 %"), (1.5, 24, "150 %") })
+    {
+        var snapshot = new RiskAssessment
+        {
+            ModelInput = new CreditRiskRequest { AgeYears = 40, DebtRatio = ratio, LatePayments30To59DaysLast24Months = count,
+                LatePayments60To89DaysLast24Months = 0 },
+            ProbabilidadMorosidadGrave = 0.2, NivelRiesgo = "Medio", HorizonteMeses = 24,
+            EventoObjetivo = CreditRiskResponse.ExpectedTargetEvent, VersionModelo = "gmsc-logreg-v1"
+        };
+        var descriptions = ObjectiveVariableDescriptionService.Describe(snapshot);
+        Check(descriptions.Count == 4 && descriptions[0].Description == "El solicitante declara tener 40 años.", "Edad objetiva desde instantánea");
+        Check(descriptions[1].Description.Contains(expected) && descriptions[1].Description.Contains("declarado"), "Ratio declarado porcentual sin limitar a uno");
+        Check(descriptions[2].Description.Contains(count == 0 ? "No se declaran atrasos" : count == 1 ? "Se declara un atraso" : $"Se declaran {count} atrasos"), "Singular/plural/cero correctos");
+        Check(descriptions[3].Description == "No se declaran atrasos de 60–89 días durante los últimos 24 meses.", "Ausencia limitada al intervalo preciso");
+        Check(((ICollection<InterpretationVariable>)descriptions).IsReadOnly, "Descripciones objetivas de solo lectura");
+    }
+    // Reproduce los tres errores observados con OpenAI: ratio favorable, edad favorable y conteos 5/3 alterados.
+    var scenarios = new[]
+    {
+        (Ratio: 0.15, Late30: 0, Late60: 0, Favorable: new[] {
+            "No se declaran atrasos de 30–59 días durante los últimos 24 meses.",
+            "No se declaran atrasos de 60–89 días durante los últimos 24 meses." }, Attention: Array.Empty<string>()),
+        (Ratio: 0.35, Late30: 1, Late60: 0, Favorable: new[] {
+            "No se declaran atrasos de 60–89 días durante los últimos 24 meses." }, Attention: new[] {
+            "Se declara un atraso de 30–59 días durante los últimos 24 meses. Corresponde revisar este antecedente declarado." }),
+        (Ratio: 0.80, Late30: 5, Late60: 3, Favorable: Array.Empty<string>(), Attention: new[] {
+            "Se declaran 5 atrasos de 30–59 días durante los últimos 24 meses. Corresponde revisar este antecedente declarado.",
+            "Se declaran 3 atrasos de 60–89 días durante los últimos 24 meses. Corresponde revisar este antecedente declarado." })
+    };
+    foreach (var scenario in scenarios)
+    {
+        var snapshot = Assessment(age: 40, ratio: scenario.Ratio, late30: scenario.Late30, late60: scenario.Late60);
+        var favorable = ObjectiveVariableDescriptionService.FavorableObservations(snapshot);
+        var attention = ObjectiveVariableDescriptionService.AttentionObservations(snapshot);
+        Check(favorable.SequenceEqual(scenario.Favorable), "Observaciones favorables exactas: ratio " + scenario.Ratio);
+        Check(attention.SequenceEqual(scenario.Attention), "Cantidades, intervalos y horizonte exactos: ratio " + scenario.Ratio);
+        Check(((ICollection<string>)favorable).IsReadOnly && ((ICollection<string>)attention).IsReadOnly, "Observaciones de solo lectura");
+        foreach (var (age, ratio) in new[] { (18, 0d), (40, 0.15), (85, 2d) })
+        {
+            var variant = Assessment(age: age, ratio: ratio, late30: scenario.Late30, late60: scenario.Late60);
+            Check(ObjectiveVariableDescriptionService.FavorableObservations(variant).SequenceEqual(favorable) &&
+                ObjectiveVariableDescriptionService.AttentionObservations(variant).SequenceEqual(attention),
+                "Edad y ratio no generan ni alteran observaciones favorables/de atención");
+        }
+    }
+    foreach (var (late30, late60) in new[] { (0, 1), (24, 24) })
+    {
+        var snapshot = Assessment(late30: late30, late60: late60);
+        Check(ObjectiveVariableDescriptionService.FavorableObservations(snapshot).Count == (late30 == 0 ? 1 : 0), "Cero evaluado por intervalo");
+        var attention = ObjectiveVariableDescriptionService.AttentionObservations(snapshot);
+        Check(attention.Count == (late30 > 0 ? 2 : 1) && attention.Last().StartsWith(late60 == 1 ? "Se declara un atraso de 60–89" : "Se declaran 24 atrasos de 60–89"),
+            "Singular y máximo de 24 preservados en segundo intervalo");
+    }
+    foreach (var instruction in new[] { "mencioná explícitamente el nivel de riesgo", "Evitá repetir observaciones",
+        "ratio de compromisos y gastos sobre ingresos brutos", "0.35 se presenta como 35 %", "no demuestra ausencia de todos los atrasos",
+        "ni regularización de deudas", "sin valoraciones demográficas", "ni afirmar que no influye", "No atribuyas problemas de gestión financiera",
+        "No introduzcas umbrales", "No inventes aspectos", "acciones concretas", "No lo presentes como verificado externamente",
+        "Generá exclusivamente summary y analystConsiderations", "No devuelvas variablesAnalysis, favorableAspects ni riskAspects",
+        "No describas un conteo distinto", "ni la edad como favorables o desfavorables" })
+        Check(RiskInterpretationService.Instructions.Contains(instruction), "Instrucción enviada al agente: " + instruction);
+    Check(!RiskInterpretationService.Instructions.Contains("no demuestra\n        validación para la población argentina"),
+        "Las limitaciones metodológicas se presentan en la interfaz");
+    // Comprueba geometría real de layout, sin abrir una ventana ni utilizar servicios externos.
+    var panel = new RiesgoFiscalApp.Controls.ResponsiveGridPanel();
+    panel.Children.Add(new LayoutItem(60)); panel.Children.Add(new LayoutItem(80)); panel.Children.Add(new LayoutItem(50));
+    foreach (var (width, columns, height) in new[] { (1000d, 3, 80d), (650d, 2, 142d), (512d, 1, 214d) })
+    {
+        panel.Measure(new Avalonia.Size(width, double.PositiveInfinity));
+        panel.Arrange(new Avalonia.Rect(0, 0, width, panel.DesiredSize.Height));
+        Check(Math.Abs(panel.DesiredSize.Height - height) < 0.01, "Altura adaptativa sin espacios verticales vacíos");
+        Check(Math.Abs(panel.Children[0].Bounds.Width - (width - 12 * (columns - 1)) / columns) <= 1,
+            "Tarjetas ocupan el ancho disponible con redondeo de píxeles");
+        Check(panel.Children.All(child => child.Bounds.Right <= width + 1), "Tarjetas dentro del ancho en notebook");
+    }
     var request = RiskInterpretationRequest.FromAssessment(Assessment());
     var originalJson = Fixtures.Json(request);
     var content = originalJson;
@@ -105,17 +186,18 @@ try
         Check(!body.Contains("Persona Privada") && !body.Contains("30123456") && !body.Contains("Empleador Privado") &&
             !body.Contains("private-receipt.pdf") && !body.Contains("test-risk-key") && !body.Contains("1500000"), "Sin identidad, recibos, monto ni credenciales en el cuerpo");
         var schema = root.GetProperty("response_format").GetProperty("json_schema");
-        Check(schema.GetProperty("strict").GetBoolean() && schema.GetProperty("schema").GetProperty("required").GetArrayLength() == 6 &&
-            !schema.GetProperty("schema").GetProperty("additionalProperties").GetBoolean(), "Contrato estructurado estricto");
+        var fields = schema.GetProperty("schema").GetProperty("properties").EnumerateObject().Select(p => p.Name).ToHashSet();
+        Check(schema.GetProperty("strict").GetBoolean() && schema.GetProperty("schema").GetProperty("required").GetArrayLength() == 3 &&
+            fields.SetEquals(new[] { "sourceResult", "summary", "analystConsiderations" }) &&
+            !schema.GetProperty("schema").GetProperty("additionalProperties").GetBoolean(), "Contrato estructurado estricto sin listas ni análisis generado");
         return new HttpResponseMessage(status) { Content = new StringContent(rawEnvelope ?? Envelope(content, finish, refusal), Encoding.UTF8, "application/json") };
     }));
     var service = new RiskInterpretationService(http, Config());
     var response = await service.InterpretAsync(request);
-    Check(response.SourceResult.Matches(request) && response.VariablesAnalysis.Count == 4, "Interpretación coherente y completa");
+    Check(response.SourceResult.Matches(request), "Interpretación coherente y completa");
     Check(response.GenerationModel == "gpt-4o" && response.PromptVersion == RiskInterpretationService.PromptVersion &&
         response.GeneratedAt != default && response.AssessmentId == Guid.Empty, "Metadata local, identificador se asocia en aplicación");
-    Check(response.VariablesAnalysis[0].Variable == "ageYears", "Orden de presentación estable");
-    Check(((ICollection<string>)response.FavorableAspects).IsReadOnly && ((ICollection<InterpretationVariable>)response.VariablesAnalysis).IsReadOnly,
+    Check(((ICollection<string>)response.AnalystConsiderations).IsReadOnly,
         "Colecciones de interpretación congeladas");
 
     foreach (var (probability, riskLevel) in new[] { (0.05, "Bajo"), (0.23, "Medio"), (0.6, "Alto"), (0d, "Bajo"), (1d, "Alto"), (double.Epsilon, "Bajo") })
@@ -124,6 +206,20 @@ try
         content = Fixtures.Json(profile);
         var result = await service.InterpretAsync(profile);
         Check(result.SourceResult.Matches(profile) && profile.RiskLevel == riskLevel, "Generación para nivel " + riskLevel);
+    }
+    content = originalJson;
+    foreach (var (ratio, late30, late60, probability, level) in new[]
+    {
+        (0.15, 0, 0, 0.0571, "Bajo"), (0.35, 1, 0, 0.1024, "Medio"), (0.80, 5, 3, 0.9694, "Alto")
+    })
+    {
+        // Valores redondeados informados en pruebas manuales, usados como fixtures estructurales.
+        var profile = request with { AgeYears = 40, DebtRatio = ratio, LatePayments30To59DaysLast24Months = late30,
+            LatePayments60To89DaysLast24Months = late60, DefaultProbability = probability, RiskLevel = level };
+        content = Fixtures.Json(profile);
+        var result = await service.InterpretAsync(profile);
+        Check(result.SourceResult.Matches(profile) && result.Summary.Contains(level), "Contrato del caso manual " + level);
+        Check(profile.DebtRatio == ratio, "Ratio decimal conservado en contrato interno");
     }
     content = originalJson;
     foreach (var probability in new[] { "0.116482234589968400000", "1.164822345899684e-1", "1164822345899684e-16" })
@@ -148,7 +244,7 @@ try
         edit(node);
         badContracts.Add(node.ToJsonString());
     }
-    foreach (var field in new[] { "sourceResult", "summary", "variablesAnalysis", "favorableAspects", "riskAspects", "analystConsiderations" })
+    foreach (var field in new[] { "sourceResult", "summary", "analystConsiderations" })
         AddBad(n => n.AsObject().Remove(field));
     foreach (var (field, value) in new[] { ("riskLevel", "Alto"), ("targetEvent", "wrong"), ("modelVersion", "wrong") })
         AddBad(n => n["sourceResult"]![field] = value);
@@ -159,33 +255,28 @@ try
     AddBad(n => n["sourceResult"]!.AsObject().Remove("modelVersion"));
     AddBad(n => n["sourceResult"]!["extra"] = true);
     AddBad(n => n["extra"] = true);
+    AddBad(n => n["variablesAnalysis"] = new JsonArray());
     AddBad(n => n["assessmentId"] = Guid.NewGuid().ToString());
     AddBad(n => n["generationModel"] = "invented");
     AddBad(n => n["summary"] = " ");
     AddBad(n => n["summary"] = new string('a', 1201));
-    AddBad(n => n["variablesAnalysis"] = null);
-    AddBad(n => n["variablesAnalysis"]!.AsArray().RemoveAt(0));
-    AddBad(n => n["variablesAnalysis"]![0]!["variable"] = "requestedAmount");
-    AddBad(n => n["variablesAnalysis"]![0]!["variable"] = "debtRatio");
-    AddBad(n => n["variablesAnalysis"]![0]!["description"] = " ");
-    AddBad(n => n["variablesAnalysis"]![0]!["extra"] = true);
     AddBad(n => n["favorableAspects"] = null);
+    AddBad(n => n["favorableAspects"] = new JsonArray("El ratio del 15 % es favorable.", "La edad de 40 años es favorable."));
+    AddBad(n => n["riskAspects"] = new JsonArray("Declara un atraso en cada intervalo."));
     AddBad(n => n["riskAspects"] = new JsonArray(""));
     AddBad(n => n["riskAspects"] = new JsonArray("a", "b", "c", "d"));
     AddBad(n => n["analystConsiderations"] = new JsonArray());
+    AddBad(n => n["analystConsiderations"] = null);
+    AddBad(n => n["analystConsiderations"] = new JsonArray(" "));
+    AddBad(n => n["analystConsiderations"] = new JsonArray("a", "b", "c", "d"));
+    AddBad(n => n["analystConsiderations"] = new JsonArray(new string('a', 601)));
     badContracts.Add(originalJson.Replace("\"summary\":", "\"summary\":\"duplicate\",\"summary\":"));
     badContracts.Add(originalJson.Replace("\"defaultProbability\":", "\"defaultProbability\":0,\"defaultProbability\":"));
-    badContracts.Add(originalJson.Replace("\"description\":", "\"description\":\"duplicate\",\"description\":"));
     foreach (var bad in badContracts)
     {
         content = bad;
         await Fails<RiskInterpretationException>(() => service.InterpretAsync(request), "Contrato incompleto/adicional/duplicado/inválido rechazado");
     }
-    var emptyLists = JsonNode.Parse(originalJson)!;
-    emptyLists["favorableAspects"] = new JsonArray(); emptyLists["riskAspects"] = new JsonArray();
-    content = emptyLists.ToJsonString();
-    var emptyResult = await service.InterpretAsync(request);
-    Check(emptyResult.HasNoFavorableAspects && emptyResult.HasNoRiskAspects, "Listas vacías no fuerzan invenciones");
     content = originalJson;
     foreach (var malformed in new[] { "not JSON", "{}", "{\"choices\":[]}", Envelope(originalJson, "length"),
         Envelope(originalJson, "stop", "refusal"), Envelope(null), Envelope(""), Envelope(originalJson, "content_filter") })
@@ -247,9 +338,28 @@ try
     Check(agent.LastInput!.AgeYears == assessment.ModelInput.AgeYears && agent.LastInput.DefaultProbability == assessment.ProbabilidadMorosidadGrave,
         "DTO de IA procede del snapshot y resultado almacenados");
     Check(vm.InterpretedInputsText.Contains("35") && !vm.InterpretedInputsText.Contains("Persona Privada"), "Valores descriptivos visibles desde snapshot sin identidad");
+    Check(vm.InterpretedInputsText.Contains("35 %") && !vm.InterpretedInputsText.Contains("0,35"), "Ratio visible como porcentaje");
+    var objectiveSnapshot = vm.ObjectiveVariables;
+    Check(objectiveSnapshot.Count == 4 && objectiveSnapshot[1].Description.Contains("35 %"), "ViewModel presenta descripciones locales");
+    var favorableSnapshot = vm.ObjectiveFavorableAspects;
+    var attentionSnapshot = vm.ObjectiveRiskAspects;
+    Check(favorableSnapshot.SequenceEqual(scenarios[1].Favorable) && attentionSnapshot.SequenceEqual(scenarios[1].Attention),
+        "ViewModel presenta observaciones exactas desde instantánea, no desde OpenAI");
+    Check(!vm.HasNoObjectiveFavorableAspects && !vm.HasNoObjectiveRiskAspects, "Estados de listas vacías proceden de C#");
+    var notifications = new HashSet<string?>();
+    vm.PropertyChanged += (_, args) => notifications.Add(args.PropertyName);
+    Check(vm.IsMediumRisk && !vm.IsLowRisk && !vm.IsHighRisk, "Color corresponde a la clasificación original");
     vm.CommitmentsInput = "500000";
     Check(!vm.HasAssessment && !vm.HasInterpretation && !vm.GenerateInterpretationCommand.CanExecute(null), "Edición invalida ambas evaluaciones");
     Check(assessment.ModelInput.DebtRatio == 0.35, "La instantánea histórica no cambia al editar el formulario");
+    Check(vm.ObjectiveVariables.Count == 0 && objectiveSnapshot[1].Description.Contains("35 %"), "Invalidación limpia descripción visible y conserva snapshot histórico");
+    Check(vm.ObjectiveFavorableAspects.Count == 0 && vm.ObjectiveRiskAspects.Count == 0 &&
+        vm.HasNoObjectiveFavorableAspects && vm.HasNoObjectiveRiskAspects &&
+        favorableSnapshot.SequenceEqual(scenarios[1].Favorable) && attentionSnapshot.SequenceEqual(scenarios[1].Attention),
+        "Invalidación limpia observaciones visibles y preserva las históricas");
+    Check(new[] { nameof(vm.ObjectiveFavorableAspects), nameof(vm.ObjectiveRiskAspects),
+        nameof(vm.HasNoObjectiveFavorableAspects), nameof(vm.HasNoObjectiveRiskAspects) }.All(notifications.Contains),
+        "Enlaces de listas y estados reciben notificaciones de invalidación");
 
     foreach (var (probability, level, horizon, version) in new[]
     {
@@ -285,6 +395,8 @@ try
             "Fallo del agente conserva ML y su estado");
         Check(failedVm.CurrentApplication.InterpretationStatus == RiskInterpretationStatus.Unavailable &&
             failedVm.GenerateInterpretationCommand.CanExecute(null), "Error permite reintento manual");
+        Check(failedVm.ObjectiveFavorableAspects.SequenceEqual(scenarios[1].Favorable) &&
+            failedVm.ObjectiveRiskAspects.SequenceEqual(scenarios[1].Attention), "Fallo generativo no altera observaciones locales");
         failing.Error = null;
         await failedVm.GenerateInterpretationAsync();
         Check(failedVm.HasInterpretation && failing.Calls == 2, "Reintento manual recupera interpretación");
@@ -322,6 +434,10 @@ try
         completion.SetResult(Fixtures.Result(pendingInput));
         await operation;
         Check(!pendingVm.HasInterpretation && !pendingVm.IsInterpreting, "Descarta interpretación anterior: " + label);
+        Check(label == "configuración IA"
+            ? pendingVm.ObjectiveFavorableAspects.SequenceEqual(scenarios[1].Favorable) && pendingVm.ObjectiveRiskAspects.SequenceEqual(scenarios[1].Attention)
+            : pendingVm.ObjectiveFavorableAspects.Count == 0 && pendingVm.ObjectiveRiskAspects.Count == 0,
+            "Observaciones siguen la vigencia de ML ante " + label);
     }
     var lateErrorCompletion = new TaskCompletionSource<RiskInterpretation>(TaskCreationOptions.RunContinuationsAsynchronously);
     var lateErrorVm = Vm(new TestAgent { Waiting = lateErrorCompletion.Task });
@@ -413,6 +529,29 @@ try
             "ML real → interpretación HTTP controlada, sin cambiar baseline");
         Console.WriteLine("Ejemplo controlado (ML real; OpenAI sustituido por handler de prueba):");
         Console.WriteLine(realVm.InterpretationResult!.Summary);
+        foreach (var (commitments, late30, late60, probabilityPercent, level) in new[]
+        {
+            ("180000", "0", "0", 5.71, "Bajo"), ("420000", "1", "0", 10.24, "Medio"), ("960000", "5", "3", 96.94, "Alto")
+        })
+        {
+            var profileVm = Vm(service, new PythonCreditRiskService(pythonHttp, pythonConfig));
+            profileVm.AgeInput = "40"; profileVm.CommitmentsInput = commitments;
+            profileVm.Late30Input = late30; profileVm.Late60Input = late60;
+            await profileVm.EvaluateRiskAsync();
+            Check(profileVm.HasAssessment, "Perfil manual obtiene evaluación real");
+            Check(Math.Round(profileVm.AssessmentResult!.ProbabilidadMorosidadGrave * 100, 2) == probabilityPercent &&
+                profileVm.AssessmentResult.NivelRiesgo == level, "Porcentaje y nivel reales del caso " + level);
+            content = Fixtures.Json(RiskInterpretationRequest.FromAssessment(profileVm.AssessmentResult));
+            await profileVm.GenerateInterpretationAsync();
+            Check(profileVm.HasInterpretation && profileVm.ObjectiveVariables[0].Description.Contains("40 años"),
+                "Informe conserva descripción local y contextualización controlada");
+            var expected = scenarios.Single(scenario => scenario.Late30.ToString() == late30 && scenario.Late60.ToString() == late60);
+            Check(profileVm.ObjectiveFavorableAspects.SequenceEqual(expected.Favorable) &&
+                profileVm.ObjectiveRiskAspects.SequenceEqual(expected.Attention), "Observaciones exactas para evaluación real " + level);
+            Check(profileVm.HasNoObjectiveFavorableAspects == (expected.Favorable.Length == 0) &&
+                profileVm.HasNoObjectiveRiskAspects == (expected.Attention.Length == 0), "Listas vacías sin inventar observaciones: " + level);
+            Console.WriteLine($"Caso real: {probabilityPercent:N2} % / {level}");
+        }
     }
     Console.WriteLine($"{checks} comprobaciones de interpretación satisfactorias. Sin llamadas reales a OpenAI.");
 }
@@ -428,23 +567,19 @@ static class Fixtures
     public static string Json(RiskInterpretationRequest request) => JsonSerializer.Serialize(new
     {
         sourceResult = new { request.DefaultProbability, request.RiskLevel, request.PredictionHorizonMonths, request.TargetEvent, request.ModelVersion },
-        summary = "La estimación orienta la revisión del caso y expresa incertidumbre sobre un evento futuro. Debe contextualizarse con las limitaciones del baseline académico.",
-        variablesAnalysis = new[]
-        {
-            new { variable = "ageYears", description = "La edad sitúa el perfil declarado, sin permitir atribuirle una contribución individual al resultado." },
-            new { variable = "debtRatio", description = "El ratio reúne obligaciones y gastos habituales sobre ingreso bruto; por sí solo no determina capacidad de pago." },
-            new { variable = "latePayments30To59DaysLast24Months", description = "Conviene contextualizar los atrasos declarados, sin inferir su causa ni su contribución al modelo." },
-            new { variable = "latePayments60To89DaysLast24Months", description = "Este intervalo describe solo una parte del historial y no sustituye información crediticia externa." }
-        },
-        favorableAspects = request.LatePayments60To89DaysLast24Months == 0
-            ? new[] { "No se declaran atrasos en el intervalo de mayor duración informado; esto no garantiza cumplimiento futuro." } : Array.Empty<string>(),
-        riskAspects = request.LatePayments30To59DaysLast24Months > 0
-            ? new[] { "Los atrasos declarados requieren revisar su contexto y la calidad de la información disponible." } : Array.Empty<string>(),
-        analystConsiderations = new[] { "El historial es declarado y no fue verificado mediante fuentes externas.",
-            "La interpretación no determina el aporte de cada variable ni sustituye la revisión del analista." }
+        summary = $"La solicitud presenta un nivel de riesgo {request.RiskLevel}. " +
+            (request.LatePayments30To59DaysLast24Months == 0 && request.LatePayments60To89DaysLast24Months == 0
+                ? "No se declaran atrasos en los intervalos de 30–59 y 60–89 días durante los últimos 24 meses."
+                : "Presenta antecedentes de atrasos declarados en los intervalos informados que corresponde verificar."),
+        analystConsiderations = new[] { "Confirmar qué gastos y obligaciones se incluyeron en los compromisos mensuales.",
+            "Precisar el período de los atrasos declarados y verificar su correspondencia con los últimos veinticuatro meses." }
     }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
 
     public static RiskInterpretation Result(RiskInterpretationRequest request) => JsonSerializer.Deserialize<RiskInterpretation>(Json(request))!;
+}
+sealed class LayoutItem(double height) : Avalonia.Controls.Control
+{
+    protected override Avalonia.Size MeasureOverride(Avalonia.Size availableSize) => new(availableSize.Width, height);
 }
 sealed class TestHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
 {
