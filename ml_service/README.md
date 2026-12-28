@@ -26,6 +26,8 @@ python -m venv .venv
 
 ## Reproducción
 
+El dataset procede de la [competencia Give Me Some Credit de Kaggle](https://www.kaggle.com/competitions/GiveMeSomeCredit/overview) y el entrenamiento usa la [copia OpenML 45577, versión 1](https://www.openml.org/d/45577). Los permisos de redistribución no se han verificado.
+
 Desde `ml_service/`:
 
 ```powershell
@@ -36,6 +38,8 @@ Desde `ml_service/`:
 ```
 
 La descarga requiere red; entrenamiento, informe y pruebas trabajan localmente. El entrenamiento escribe resultados en `artifacts/` y `reports/`; repetirlo reemplaza esos resultados. `training.report` usa resultados ya guardados y no entrena ni modifica el modelo.
+
+El entrenamiento regenera `split_assignments.csv`, `validation_predictions.csv`, `test_predictions.csv` y `excluded_rows.csv` en `reports/`. Estos reportes por fila se conservan localmente y se excluyen de Git. La aplicación y la API de inferencia pueden ejecutarse sin ellos. `training.report` requiere los CSV de predicciones y la prueba de reproducción también requiere el CSV de particiones. Para regenerarlos sin sobrescribir el modelo y los resultados conservados, ejecutar `python -m training.train --output <directorio-local>` con el entorno del proyecto y el dataset disponible.
 
 Configuración: `training/config.json`. La semilla es 42, la división es 70/15/15 y C se selecciona entre 0.1, 1 y 10 por log loss de validación. El conjunto de prueba no interviene en la selección. El modelo guardado se ajusta únicamente sobre entrenamiento.
 

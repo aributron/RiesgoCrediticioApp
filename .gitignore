@@ -12,8 +12,29 @@ obj/
 .vscode/
 .idea/
 
-# App Settings (Sensitive Data)
+# Configuración local y credenciales
 appsettings.json
+appsettings.*.json
+!appsettings.Example.json
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.pfx
+*.p12
+*.ppk
+id_rsa
+id_ed25519
+
+# Archivos del sistema
+.DS_Store
+
+# Reportes de entrenamiento por fila
+/ml_service/reports/split_assignments.csv
+/ml_service/reports/validation_predictions.csv
+/ml_service/reports/test_predictions.csv
+/ml_service/reports/excluded_rows.csv
 
 # Contexto
 AGENTS.md

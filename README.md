@@ -13,7 +13,7 @@ Su objetivo es centralizar la información necesaria para el análisis, automati
 
 ![Evaluación crediticia e interpretación de resultados en la aplicación](docs/images/evaluacion-crediticia.png)
 
-*Ejemplo de evaluación de un escenario simulado de la PoC.*
+*Evaluación de un escenario simulado de la PoC. Captura de elaboración propia del Trabajo Final de Grado.*
 
 ## Funcionalidades principales
 
@@ -28,6 +28,8 @@ Su objetivo es centralizar la información necesaria para el análisis, automati
 ## Flujo funcional
 
 ![Diagrama BPMN del proceso de evaluación crediticia](docs/images/flujo-bpmn.png)
+
+*Diagrama de elaboración propia del Trabajo Final de Grado.*
 
 El analista registra los datos y adjunta la documentación. La solución extrae, normaliza y valida la información antes de habilitar la evaluación predictiva. Una vez obtenida la estimación, el analista puede solicitar una interpretación generativa y revisar el resultado.
 
@@ -65,7 +67,7 @@ La IA generativa no interviene en el cálculo de la probabilidad ni en la asigna
 
 El modelo estima la probabilidad de que el solicitante incurra en una situación de morosidad grave de 90 días o más dentro de un horizonte de 24 meses.
 
-Se entrenó una regresión logística con regularización L2 sobre el conjunto de datos histórico [Give Me Some Credit, OpenML 45577](https://www.openml.org/d/45577).
+Se entrenó una regresión logística con regularización L2 sobre la [copia OpenML 45577](https://www.openml.org/d/45577) del dataset de la [competencia original Give Me Some Credit de Kaggle](https://www.kaggle.com/competitions/GiveMeSomeCredit/overview). Los permisos de redistribución no se han verificado. Los reportes por fila quedan excluidos de Git y pueden regenerarse localmente siguiendo las [instrucciones de reproducción](ml_service/README.md#reproducción).
 
 ### Datos y entrenamiento
 
@@ -102,6 +104,8 @@ El ROC-AUC de 0,775 en prueba refleja una capacidad de discriminación superior 
 
 ![Curvas ROC y precisión-recall del modelo](ml_service/reports/discrimination_curves.png)
 
+*Gráfico de elaboración propia del Trabajo Final de Grado, generado a partir de los resultados del modelo.*
+
 La documentación completa del entrenamiento, la evaluación, la comparación con el predictor constante y las limitaciones de calibración se encuentra disponible en el [informe de resultados](ml_service/reports/RESULTS.md).
 
 ### Niveles de riesgo
@@ -116,7 +120,7 @@ Los umbrales se definieron para el alcance académico y pueden configurarse en l
 
 ### Escenarios funcionales de la PoC
 
-Durante las pruebas de integración se evaluaron tres escenarios con información simulada:
+Durante las pruebas de integración se evaluaron tres escenarios con información simulada. Se utilizó FastAPI real para obtener las probabilidades y respuestas controladas de OpenAI para comprobar la integración con el componente de interpretación. Los datos de entrada y las comprobaciones están en la [documentación de pruebas de interpretación](Tests/RiskInterpretationChecks/README.md#casos-manuales-recomendados).
 
 | Escenario | Probabilidad estimada | Nivel asignado |
 | --- | ---: | --- |
@@ -159,7 +163,13 @@ Consultar el [README del servicio ML](ml_service/README.md) y la [documentación
 
 ### 3. Configurar y ejecutar la aplicación .NET
 
-Abrir una segunda terminal en la raíz del repositorio. Crear una copia local del archivo de configuración de ejemplo si todavía no existe:
+Abrir una segunda terminal en la raíz del repositorio. Se recomienda configurar la clave mediante la variable de entorno `OPENAI_API_KEY` en esa sesión. La aplicación le da prioridad sobre `AiConfig.OpenAIApiKey`. En PowerShell, ingresar la clave sin mostrarla en pantalla ni dejarla escrita en el comando:
+
+```powershell
+$env:OPENAI_API_KEY = (Get-Credential -UserName 'OpenAI' -Message 'Ingresá tu clave de API en el campo de contraseña').GetNetworkCredential().Password
+```
+
+Para personalizar la configuración local, crear una copia del archivo de ejemplo si todavía no existe:
 
 ```powershell
 if (-not (Test-Path appsettings.json)) {
@@ -167,13 +177,13 @@ if (-not (Test-Path appsettings.json)) {
 }
 ```
 
-Editar `appsettings.json` y:
+Si se usa `appsettings.json`:
 
-- Configurar una clave de API propia en `AiConfig.OpenAIApiKey`.
+- Usar `AiConfig.OpenAIApiKey` como alternativa a la variable de entorno cuando sea necesario.
 - Mantener `CreditRiskApi.BaseUrl` en `http://127.0.0.1:8000` para una ejecución local.
 - Conservar los valores de ejemplo de las validaciones y los umbrales para reproducir el alcance académico.
 
-No publicar `appsettings.json` ni incluir credenciales en el código o el historial de Git.
+Mantener `appsettings.json` fuera del repositorio. La compilación puede copiar este archivo a la carpeta de salida. Antes de compartir una compilación, verificar que no incluya credenciales y evitar distribuirla si las contiene.
 
 ```powershell
 dotnet restore RiesgoFiscalApp.csproj
@@ -188,7 +198,7 @@ dotnet run --project RiesgoFiscalApp.csproj
 4. Ejecutar la evaluación de riesgo cuando las comprobaciones esenciales estén completas.
 5. Solicitar la interpretación generativa y revisar los resultados.
 
-La carpeta [Datos_Prueba_Argentina](Datos_Prueba_Argentina/) contiene ejemplos de prueba. Para demostrar el alcance final, utilizar exclusivamente los casos de trabajadores en relación de dependencia y asegurarse de que los datos y los documentos sean ficticios.
+Los [casos de prueba García y Molina](Datos_Prueba_Argentina/README.md) representan a personas físicas en relación de dependencia. Todos sus documentos y datos fueron generados artificialmente con fines académicos.
 
 ## Estructura del repositorio
 
@@ -219,7 +229,7 @@ RiesgoCrediticioApp/
 - El modelo se entrenó con un conjunto de datos histórico externo, sin una validación específica para la población argentina
 - El historial de atrasos es declarado para la demostración académica. En producción sería necesario obtenerlo de fuentes crediticias verificadas.
 - La solución no calcula el monto máximo a otorgar ni decide la aprobación o el rechazo del crédito. No constituye un sistema bancario productivo.
-- El procesamiento mediante la API de OpenAI implica el envío de información a un servicio externo. Utilizar únicamente documentación ficticia para las demostraciones y evaluar las medidas de privacidad y seguridad antes de procesar información real.
+- Durante el procesamiento documental, la aplicación transmite a OpenAI el texto extraído de los recibos de sueldo. Usar únicamente documentación sintética para las demostraciones y evaluar las medidas de privacidad y seguridad antes de procesar información real.
 
 ## Líneas futuras de desarrollo
 

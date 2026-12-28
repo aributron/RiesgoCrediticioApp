@@ -119,9 +119,9 @@ Intercepto y pendiente son ajustes diagnósticos sobre cada holdout, no un calib
 
 - `../artifacts/model.joblib`: pipeline completo; recarga verificada con probabilidades idénticas.
 - `../artifacts/metadata.json`: versión, objetivo, variables, configuración, hashes y dependencias.
-- `dataset_analysis.json`, `excluded_rows.csv` y `split_assignments.csv`: trazabilidad de preparación y particiones.
+- `dataset_analysis.json`: resumen de preparación de datos.
 - `metrics.json`, `calibration_summary.json` y tablas de calibración: resultados completos.
-- `validation_predictions.csv` y `test_predictions.csv`: probabilidades para reproducción.
+- `excluded_rows.csv`, `split_assignments.csv`, `validation_predictions.csv` y `test_predictions.csv`: reportes por fila excluidos de Git que pueden regenerarse con el [proceso de entrenamiento](../README.md#reproducción).
 - `coefficients.csv`: coeficientes sobre entradas transformadas/escaladas; no explicaciones causales.
 
 No hay API, integración C#, OCR, almacenamiento de solicitudes ni interpretación final con IA.
